@@ -2,6 +2,7 @@
 // All data stays in chrome.storage.local; the only thing that ever leaves the machine is nothing.
 
 import { canDelete } from "./js/authguard.js";
+import { notify, clearNotification, onNotification, HAS } from "./js/platform.js";
 
 const DAY = 86400000;
 const RETENTION_DAYS = 14;
@@ -206,7 +207,10 @@ async function flush() {
     alertLog.unshift({ at: Date.now(), type: c.type, domain: c.dom, msg: c.msg, suppressed });
     if (!suppressed) {
       budget--;
-      chrome.notifications.create(`cc|${c.type}|${c.dom}`, {
+      // Where desktop notifications don't exist (Safari), the alert is still
+      // recorded above — the Rules tab's "Recent alerts" list is the fallback
+      // delivery channel, and its rows carry the same block/delete actions.
+      notify(`cc|${c.type}|${c.dom}`, {
         type: "basic",
         iconUrl: "icon128.png",
         title: c.title,
@@ -224,38 +228,40 @@ async function flush() {
 }
 
 // ---- notification actions ----
-chrome.notifications.onButtonClicked.addListener(async (id, btnIdx) => {
-  const [tag, , dom] = id.split("|");
-  if (tag !== "cc" || !dom) return;
-  const rules = await cfg("rules", DEFAULT_RULES);
-  if (matches(dom, rules.protected)) {
-    chrome.notifications.create("cc-prot", {
-      type: "basic", iconUrl: "icon128.png", title: "Domain is protected",
-      message: `${dom} is on your protected list — nothing was deleted. Manage this in Rules.`,
+// Registered only where the capability exists, so Safari doesn't throw on load.
+onNotification({
+  buttonClicked: async (id, btnIdx) => {
+    const [tag, , dom] = id.split("|");
+    if (tag !== "cc" || !dom) return;
+    const rules = await cfg("rules", DEFAULT_RULES);
+    if (matches(dom, rules.protected)) {
+      notify("cc-prot", {
+        type: "basic", iconUrl: "icon128.png", title: "Domain is protected",
+        message: `${dom} is on your protected list — nothing was deleted. Manage this in Rules.`,
+        contextMessage: "Cookie Commander",
+      });
+      clearNotification(id);
+      return;
+    }
+    if (btnIdx === 0 && !rules.block.includes(dom)) {
+      rules.block.push(dom);
+      await chrome.storage.local.set({ rules });
+    }
+    const n = await purgeDomain(dom);
+    if (n) await logDeletion({ domain: dom, count: n, source: "notification" });
+    clearNotification(id);
+    notify("cc-done-" + dom, {
+      type: "basic", iconUrl: "icon128.png",
+      title: btnIdx === 0 ? `${dom} blocked` : `${dom} cleaned`,
+      message: `Deleted ${n} cookie${n === 1 ? "" : "s"}${btnIdx === 0 ? " — future ones die on arrival." : "."}`,
       contextMessage: "Cookie Commander",
     });
-    chrome.notifications.clear(id);
-    return;
-  }
-  if (btnIdx === 0 && !rules.block.includes(dom)) {
-    rules.block.push(dom);
-    await chrome.storage.local.set({ rules });
-  }
-  const n = await purgeDomain(dom);
-  if (n) await logDeletion({ domain: dom, count: n, source: "notification" });
-  chrome.notifications.clear(id);
-  chrome.notifications.create("cc-done-" + dom, {
-    type: "basic", iconUrl: "icon128.png",
-    title: btnIdx === 0 ? `${dom} blocked` : `${dom} cleaned`,
-    message: `Deleted ${n} cookie${n === 1 ? "" : "s"}${btnIdx === 0 ? " — future ones die on arrival." : "."}`,
-    contextMessage: "Cookie Commander",
-  });
-});
-
-chrome.notifications.onClicked.addListener((id) => {
-  if (!id.startsWith("cc")) return;
-  chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") });
-  chrome.notifications.clear(id);
+  },
+  clicked: (id) => {
+    if (!id.startsWith("cc")) return;
+    chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") });
+    clearNotification(id);
+  },
 });
 
 // ---- purge helpers ----

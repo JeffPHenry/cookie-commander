@@ -3,6 +3,7 @@
 import { loadEverything, saveRules, fmtAgo, fmtExpiry, isProtected, isBlocked, blockedChip, removeCookie, logDeletions } from "./data.js";
 import { lookup } from "./trackerdb.js";
 import { canDelete, authCookiesFor, authProviders } from "./authguard.js";
+import { HAS, platform } from "./platform.js";
 import { drawTreemap, drawGraph, drawHeatmap, drawKills, stopViz, setBlockContext } from "./viz.js";
 import { initEditor, renderEditor, initForm, bulkDeleteRows } from "./editor.js";
 
@@ -102,7 +103,10 @@ function renderOverview() {
     </div>`).join("");
 
   ranked("ov-viewed", [...r].sort((a, b) => b.visits - a.visits).filter((x) => x.visits).slice(0, 10),
-    (x) => x.visits.toLocaleString() + " visits");
+    (x) => x.visits.toLocaleString() + " visits",
+    HAS.history
+      ? "No browsing history matched your cookies yet."
+      : "Browsing history isn't available in this browser, so visit counts stay empty. Everything else works — the cookie side needs no history.");
   ranked("ov-active", [...r].sort((a, b) => b.writes24h - a.writes24h).filter((x) => x.writes24h).slice(0, 10),
     (x) => x.writes24h + " writes", "No cookie writes seen yet — this fills as you browse.");
   ranked("ov-recent", [...r].filter((x) => x.lastWrite).sort((a, b) => b.lastWrite - a.lastWrite).slice(0, 10),

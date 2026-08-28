@@ -1,6 +1,7 @@
 // Data layer: cookies + history + activity, joined into per-domain stats.
 
 import { isAdServing } from "./trackerdb.js";
+import { historyByHost, HAS } from "./platform.js";
 
 export function bare(d) {
   return d.startsWith(".") ? d.slice(1) : d;
@@ -16,19 +17,13 @@ export async function getAllCookies() {
   return cookies;
 }
 
+// Safari has no history API; historyByHost() returns an empty map there and
+// every visits/lastVisit figure falls back to 0. See js/platform.js.
 export async function getHistoryByHost() {
-  const items = await chrome.history.search({ text: "", maxResults: 100000, startTime: 0 });
-  const byHost = new Map(); // host -> {visits, lastVisit}
-  for (const it of items) {
-    let host;
-    try { host = new URL(it.url).hostname; } catch { continue; }
-    const h = byHost.get(host) ?? { visits: 0, lastVisit: 0 };
-    h.visits += it.visitCount ?? 1;
-    h.lastVisit = Math.max(h.lastVisit, it.lastVisitTime ?? 0);
-    byHost.set(host, h);
-  }
-  return byHost;
+  return historyByHost();
 }
+
+export const hasHistory = HAS.history;
 
 export async function getActivity() {
   const { activity = {} } = await chrome.storage.local.get("activity");

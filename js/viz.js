@@ -419,3 +419,122 @@ function heatColor(t) {
   const c = stops[i].map((v, ch) => Math.round(v + (stops[i + 1][ch] - v) * k));
   return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
+
+// ---- firewall: kills over time ----
+// Stacked daily bars for the top rules, everything else folded into "other".
+// Reads blockStats[rule].hours — an hourly series written by the service worker.
+export function drawKills(canvas, blockStats, onHover) {
+  cancelAnim();
+  const { ctx, w, h } = setupCanvas(canvas);
+  const DAYS = 14, DAY = 86400000;
+  const today0 = new Date(); today0.setHours(0, 0, 0, 0);
+  const start = today0.getTime() - (DAYS - 1) * DAY;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // fold each rule's hourly buckets into day columns
+  const series = [];
+  for (const [rule, s] of Object.entries(blockStats ?? {})) {
+    const days = new Array(DAYS).fill(0);
+    let total = 0;
+    for (const [hr, n] of Object.entries(s?.hours ?? {})) {
+      const idx = Math.floor((Number(hr) - start) / DAY);
+      if (idx >= 0 && idx < DAYS) { days[idx] += n; total += n; }
+    }
+    if (total) series.push({ rule, days, total });
+  }
+  series.sort((a, z) => z.total - a.total);
+
+  if (!series.length) {
+    ctx.fillStyle = css("--viz-label-dim");
+    ctx.font = "13px ui-monospace, Menlo, monospace";
+    ctx.fillText("No kills recorded in the last 14 days.", 20, 38);
+    ctx.fillText("Totals from before this view existed still show in the list below.", 20, 60);
+    canvas.onmousemove = null; canvas.onmouseleave = null;
+    return;
+  }
+
+  const TOP = 5;
+  const top = series.slice(0, TOP);
+  const rest = series.slice(TOP);
+  if (rest.length) {
+    const days = new Array(DAYS).fill(0);
+    let total = 0;
+    for (const s of rest) { s.days.forEach((n, i) => days[i] += n); total += s.total; }
+    top.push({ rule: `${rest.length} other rule${rest.length === 1 ? "" : "s"}`, days, total, isOther: true });
+  }
+
+  const PAL = [css("--viz-tracker"), css("--caramel"), css("--violet"), css("--ok"), css("--viz-site"), css("--viz-first")];
+  const padL = 46, padR = 12, padT = 14, padB = 46;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const colW = plotW / DAYS;
+  const barW = Math.max(4, colW * 0.62);
+
+  const totals = new Array(DAYS).fill(0);
+  for (const s of top) s.days.forEach((n, i) => totals[i] += n);
+  const max = Math.max(...totals, 1);
+
+  // y gridlines
+  ctx.font = "10px ui-monospace, Menlo, monospace";
+  ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  for (let g = 0; g <= 3; g++) {
+    const val = Math.round((max / 3) * g);
+    const y = padT + plotH - (val / max) * plotH;
+    ctx.strokeStyle = css("--line");
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    ctx.fillStyle = css("--viz-label-dim");
+    ctx.fillText(val >= 1000 ? (val / 1000).toFixed(val >= 10000 ? 0 : 1) + "k" : String(val), padL - 8, y);
+  }
+
+  // stacked bars
+  const bars = [];
+  for (let d = 0; d < DAYS; d++) {
+    let acc = 0;
+    const x = padL + d * colW + (colW - barW) / 2;
+    for (let si = 0; si < top.length; si++) {
+      const n = top[si].days[d];
+      if (!n) continue;
+      const barH = (n / max) * plotH;
+      const y = padT + plotH - ((acc + n) / max) * plotH;
+      ctx.fillStyle = PAL[si % PAL.length];
+      ctx.globalAlpha = top[si].isOther ? 0.45 : 0.88;
+      ctx.fillRect(x, y, barW, Math.max(1, barH));
+      ctx.globalAlpha = 1;
+      acc += n;
+    }
+    bars.push({ x, w: barW, day: start + d * DAY, total: totals[d] });
+
+    if (d % 2 === 0) {
+      const dt = new Date(start + d * DAY);
+      ctx.fillStyle = css("--viz-label-dim");
+      ctx.textAlign = "center"; ctx.textBaseline = "top";
+      ctx.fillText(`${dt.getMonth() + 1}/${dt.getDate()}`, x + barW / 2, padT + plotH + 8);
+      ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    }
+  }
+
+  // legend
+  ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  let lx = padL, ly = h - 12;
+  for (let si = 0; si < top.length; si++) {
+    const label = top[si].rule;
+    const tw = ctx.measureText(label).width + 18;
+    if (lx + tw > w - padR) break;
+    ctx.fillStyle = PAL[si % PAL.length];
+    ctx.globalAlpha = top[si].isOther ? 0.45 : 0.88;
+    ctx.fillRect(lx, ly - 4, 8, 8);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = css("--viz-label-dim");
+    ctx.fillText(label, lx + 12, ly);
+    lx += tw;
+  }
+
+  canvas.onmousemove = (ev) => {
+    if (!onHover) return;
+    const r = canvas.getBoundingClientRect();
+    const mx = ev.clientX - r.left;
+    const hit = bars.find((b) => mx >= b.x - 3 && mx <= b.x + b.w + 3);
+    onHover(hit ? { ...hit, ev } : null);
+  };
+  canvas.onmouseleave = () => onHover && onHover(null);
+}

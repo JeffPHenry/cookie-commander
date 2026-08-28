@@ -1,6 +1,8 @@
 // Service worker: activity tracking + rules engine + alarm mode (alert notifications).
 // All data stays in chrome.storage.local; the only thing that ever leaves the machine is nothing.
 
+import { canDelete } from "./js/authguard.js";
+
 const DAY = 86400000;
 const RETENTION_DAYS = 14;
 const REACH_ALERT = 5;          // distinct sites → "new tracker" alert
@@ -18,6 +20,9 @@ const DEFAULT_RULES = {
     "fidelity.com", "schwab.com", "vanguard.com", "robinhood.com", "etrade.com",
     "paypal.com", "venmo.com",
   ],
+  // Sign-in cookies are shielded by name (see js/authguard.js), so blocking
+  // google.com still kills NID while leaving your session intact.
+  protectAuth: true,
 };
 const DEFAULT_ALERTS = { enabled: true, newTracker: true, crossSite: true, burst: true };
 
@@ -85,7 +90,9 @@ chrome.cookies.onChanged.addListener(async ({ cookie, removed, cause }) => {
   if (cause === "explicit") {
     const rules = await cfg("rules", DEFAULT_RULES);
     const rule = (rules.block ?? []).find((r) => dom === r || dom.endsWith("." + r));
-    if (rule) {
+    // Guard first: a block rule must never be able to kill a sign-in cookie,
+    // or the auth flow that wrote it can never complete.
+    if (rule && canDelete(cookie, rules).ok) {
       removeCookie(cookie);
       blockedBuffer[rule] = (blockedBuffer[rule] ?? 0) + 1;
     }
@@ -110,11 +117,20 @@ async function flush() {
   const alertLog = store.alertLog ?? [];
   const blockStats = store.blockStats ?? {};
 
-  // tally kills per block rule
+  // tally kills per block rule, keeping an hourly series so the firewall view
+  // can show *when* a rule fires — a flat total hides a runaway loop.
+  const hourNow = Math.floor(Date.now() / 3600000) * 3600000;
   for (const [rule, n] of Object.entries(pBlocked)) {
-    const s = (blockStats[rule] ??= { n: 0, last: 0 });
+    const s = (blockStats[rule] ??= { n: 0, last: 0, hours: {} });
+    s.hours ??= {};
     s.n += n;
     s.last = Date.now();
+    s.hours[hourNow] = (s.hours[hourNow] ?? 0) + n;
+  }
+  const blockCut = Date.now() - RETENTION_DAYS * DAY;
+  for (const s of Object.values(blockStats)) {
+    if (!s.hours) continue;
+    for (const h of Object.keys(s.hours)) if (Number(h) < blockCut) delete s.hours[h];
   }
 
   // 1. merge activity + prune
@@ -243,15 +259,17 @@ chrome.notifications.onClicked.addListener((id) => {
 });
 
 // ---- purge helpers ----
-async function purgeDomain(dom) {
+async function purgeDomain(dom, opts = {}) {
+  const rules = await cfg("rules", DEFAULT_RULES);
   const all = await getAllCookies();
-  let n = 0;
+  let n = 0, spared = 0;
   for (const c of all) {
     if (bare(c.domain) === dom || bare(c.domain).endsWith("." + dom)) {
+      if (!canDelete(c, rules, opts).ok) { spared++; continue; }
       await removeCookie(c); n++;
     }
   }
-  return n;
+  return opts.detail ? { n, spared } : n;
 }
 
 async function runAutoPurge() {
@@ -260,7 +278,7 @@ async function runAutoPurge() {
   const all = await getAllCookies();
   let purged = 0;
   for (const c of all) {
-    if (matches(c.domain, rules.autoPurge) && !matches(c.domain, rules.protected)) {
+    if (matches(c.domain, rules.autoPurge) && canDelete(c, rules).ok) {
       await removeCookie(c); purged++;
     }
   }

@@ -2,7 +2,8 @@
 
 import { loadEverything, saveRules, fmtAgo, fmtExpiry, isProtected, isBlocked, blockedChip, removeCookie, logDeletions } from "./data.js";
 import { lookup } from "./trackerdb.js";
-import { drawTreemap, drawGraph, drawHeatmap, stopViz, setBlockContext } from "./viz.js";
+import { canDelete, authCookiesFor, authProviders } from "./authguard.js";
+import { drawTreemap, drawGraph, drawHeatmap, drawKills, stopViz, setBlockContext } from "./viz.js";
 import { initEditor, renderEditor, initForm, bulkDeleteRows } from "./editor.js";
 
 const state = {
@@ -31,7 +32,11 @@ function toast(msg, err = false) {
 function showTip(row, cx, cy) {
   const tip = $("tooltip");
   if (!row) { tip.hidden = true; return; }
-  if (row.heatCell) {
+  if (row.killDay) {
+    tip.innerHTML = `<div class="tt-title">${row.day.toLocaleDateString()}</div>
+      <div>${row.total.toLocaleString()} cookies killed on arrival</div>
+      <div class="tt-dim">across all block rules</div>`;
+  } else if (row.heatCell) {
     tip.innerHTML = `<div class="tt-title">${esc(row.domain)}</div>
       <div>${row.n} cookie writes</div>
       <div class="tt-dim">${row.day.toLocaleDateString()}</div>`;
@@ -269,13 +274,44 @@ document.addEventListener("click", (e) => {
   openInfo(l.dataset.d);
 });
 
+// Blocking only stops *future* cookies; whatever the domain already planted
+// would sit there untouched. So every block sweeps the existing ones too,
+// through the same guard the live blocker uses — sign-in cookies survive.
+async function purgeForRules(domains) {
+  const set = new Set(domains);
+  const hit = (dom) => [...set].some((d) => dom === d || dom.endsWith("." + d));
+  let removed = 0, spared = 0;
+  const entries = [];
+  for (const r of state.rows) {
+    if (!hit(r.domain)) continue;
+    let k = 0;
+    for (const c of r.list) {
+      if (!canDelete(c, state.rules).ok) { spared++; continue; }
+      try { await removeCookie(c); k++; } catch {}
+    }
+    removed += k;
+    if (k) entries.push({ domain: r.domain, count: k, source: "blocked" });
+  }
+  if (entries.length) await logDeletions(entries);
+  return { removed, spared };
+}
+
+function purgeNote({ removed, spared }) {
+  if (!removed && !spared) return " — nothing stored yet";
+  let s = ` — cleared ${removed} stored cookie${removed === 1 ? "" : "s"}`;
+  if (spared) s += `, kept ${spared} sign-in cookie${spared === 1 ? "" : "s"}`;
+  return s;
+}
+
 async function blockDomain(d) {
   if (!state.rules.block.includes(d)) {
     state.rules.block.push(d);
     await saveRules(state.rules);
-    renderRules();
   }
-  toast(`${d} blocked — its cookies now die on arrival`);
+  const res = await purgeForRules([d]);
+  renderRules();
+  toast(`${d} blocked${purgeNote(res)}. Future cookies die on arrival.`);
+  refresh();
 }
 
 // ---- explore table ----
@@ -438,12 +474,15 @@ function renderInfoCookies(r) {
 $("info-close").addEventListener("click", () => $("info-dialog").close());
 $("info-block").addEventListener("click", async () => {
   if (!infoRow || state.rules.block.includes(infoRow.domain)) return;
-  state.rules.block.push(infoRow.domain);
+  const d = infoRow.domain;
+  state.rules.block.push(d);
   await saveRules(state.rules);
+  const res = await purgeForRules([d]);
   renderRules();
   $("info-block").textContent = "✓ blocked";
   $("info-block").disabled = true;
-  toast(`${infoRow.domain} blocked — its cookies now die on arrival`);
+  toast(`${d} blocked${purgeNote(res)}. Future cookies die on arrival.`);
+  refresh();
 });
 $("info-delete").addEventListener("click", () => {
   if (!infoRow) return;
@@ -531,18 +570,124 @@ function renderTimeline(el) {
   }).join("");
 }
 
+// ---- firewall ----
+const HOUR = 3600000, DAY_MS = 86400000;
+// A rule firing this often isn't filtering a tracker, it's fighting the site:
+// the page rewrites the cookie, we delete it, forever. That's what wedged
+// Google sign-in — 6.8M kills on one rule.
+const RUNAWAY_PER_HOUR = 500;
+
+function killsSince(stat, since) {
+  return Object.entries(stat?.hours ?? {})
+    .filter(([h]) => Number(h) >= since)
+    .reduce((a, [, n]) => a + n, 0);
+}
+
+function fwStatus(stat) {
+  const now = Date.now();
+  if (killsSince(stat, now - HOUR)) return "live";
+  if (killsSince(stat, now - DAY_MS)) return "warm";
+  return "idle";
+}
+
+function renderFirewall() {
+  const stats = state.blockStats ?? {};
+  const now = Date.now();
+  const total = killTotal();
+  const d1 = Object.values(stats).reduce((a, s) => a + killsSince(s, now - DAY_MS), 0);
+  const h1 = Object.values(stats).reduce((a, s) => a + killsSince(s, now - HOUR), 0);
+  const live = Object.entries(stats).filter(([, s]) => fwStatus(s) === "live");
+
+  $("fw-live-chip").innerHTML = h1
+    ? `<i class="st live"></i>${h1.toLocaleString()} killed in the last hour`
+    : `<i class="st idle"></i>quiet right now`;
+
+  const tiles = [
+    ["blocked all-time", total.toLocaleString(), "since you installed it"],
+    ["last 24 hours", d1.toLocaleString(), d1 ? "still actively filtering" : "nothing tried"],
+    ["last hour", h1.toLocaleString(), live.length ? `${live.length} rule${live.length === 1 ? "" : "s"} firing` : "idle"],
+    ["rules armed", String((state.rules.block ?? []).length), "domains on the block list"],
+  ];
+  $("fw-stats").innerHTML = tiles.map(([k, v, sub]) => `
+    <div class="fw-tile">
+      <span class="fw-k">${esc(k)}</span>
+      <span class="fw-v">${esc(v)}</span>
+      <span class="fw-s">${esc(sub)}</span>
+    </div>`).join("");
+
+  // runaway detection
+  const hot = Object.entries(stats)
+    .map(([rule, s]) => ({ rule, rate: killsSince(s, now - HOUR) }))
+    .filter((r) => r.rate >= RUNAWAY_PER_HOUR)
+    .sort((a, z) => z.rate - a.rate);
+  $("fw-warn").innerHTML = hot.length
+    ? hot.map((r) => `
+      <div class="fw-alarm">
+        <b>${esc(r.rule)}</b> was killed <b>${r.rate.toLocaleString()}×</b> in the last hour.
+        That is a loop, not a filter — the site keeps rewriting the cookie and the block keeps
+        deleting it. If this is a domain you log into, unblock it; sign-in cannot complete while
+        this runs.
+        <button class="btn ghost sm" data-unblock="${esc(r.rule)}">unblock ${esc(r.rule)}</button>
+      </div>`).join("")
+    : "";
+  $("fw-warn").querySelectorAll("[data-unblock]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const d = b.dataset.unblock;
+      state.rules.block = state.rules.block.filter((x) => x !== d);
+      await saveRules(state.rules);
+      renderRules();
+      toast(`${d} unblocked — its cookies are allowed again`);
+    }));
+
+  drawKills($("fw-chart"), stats, (hit) => {
+    if (!hit) { showTip(null); return; }
+    showTip({ killDay: true, day: new Date(hit.day), total: hit.total }, hit.ev.clientX, hit.ev.clientY);
+  });
+}
+
+// 14-day sparkline for one rule, drawn as inline bars.
+function sparkline(stat) {
+  const start = Date.now() - 13 * DAY_MS;
+  const days = new Array(14).fill(0);
+  for (const [hr, n] of Object.entries(stat?.hours ?? {})) {
+    const i = Math.floor((Number(hr) - start) / DAY_MS);
+    if (i >= 0 && i < 14) days[i] += n;
+  }
+  const max = Math.max(...days, 1);
+  if (!days.some(Boolean)) return "";
+  return `<span class="spark" title="kills per day, last 14 days">` +
+    days.map((n) => `<i style="height:${n ? Math.max(12, (n / max) * 100) : 3}%"></i>`).join("") +
+    `</span>`;
+}
+
 // ---- rules ----
 function renderRules() {
   $("block-total").textContent = killTotal() ? killTotal().toLocaleString() + " cookies killed on arrival" : "";
+  renderFirewall();
   document.querySelectorAll(".rule-card").forEach((card) => {
     const key = card.dataset.rule;
     const ul = card.querySelector(".rule-list");
     ul.innerHTML = state.rules[key].map((d, i) => {
-      const bs = key === "block" ? state.blockStats[d] : null;
+      if (key !== "block") {
+        return `<li><span>${esc(d)}</span><button data-i="${i}" title="remove">×</button></li>`;
+      }
+      const bs = state.blockStats[d];
+      const st = fwStatus(bs);
+      const hot = killsSince(bs, Date.now() - HOUR) >= RUNAWAY_PER_HOUR;
+      const when = bs?.last ? `last kill ${fmtAgo(bs.last)}` : "nothing blocked yet";
       const kills = bs?.n
-        ? ` <span class="bk-n" title="last kill ${fmtAgo(bs.last)}">${bs.n}× killed</span>`
-        : "";
-      return `<li><span>${esc(d)}${kills}</span><button data-i="${i}" title="remove">×</button></li>`;
+        ? `<span class="bk-n${hot ? " hot" : ""}">${bs.n.toLocaleString()}× killed</span>`
+        : `<span class="bk-none">armed, never fired</span>`;
+      return `<li class="bk-row">
+        <span class="bk-main">
+          <i class="st ${st}" title="${st === "live" ? "blocking right now" : st === "warm" ? "blocked today" : "idle"}"></i>
+          <span class="bk-dom">${esc(d)}</span>
+          ${kills}
+        </span>
+        ${sparkline(bs)}
+        <span class="bk-when">${esc(when)}</span>
+        <button data-i="${i}" title="remove">×</button>
+      </li>`;
     }).join("") ||
       '<li class="empty" style="border:0;background:none">empty</li>';
     ul.querySelectorAll("button").forEach((b) =>
@@ -565,6 +710,13 @@ document.querySelectorAll(".rule-add").forEach((form) => {
     if (!state.rules[key].includes(d)) state.rules[key].push(d);
     await saveRules(state.rules);
     input.value = "";
+    if (key === "block") {
+      const res = await purgeForRules([d]);
+      renderRules();
+      toast(`${d} blocked${purgeNote(res)}.`);
+      refresh();
+      return;
+    }
     renderRules();
     toast(`Added ${d}`);
   });
@@ -574,13 +726,65 @@ async function blockAllTrackers() {
   const trackers = state.rows.filter((r) => r.tier === "tracker").map((r) => r.domain);
   const fresh = trackers.filter((d) => !state.rules.block.includes(d));
   if (!fresh.length) { toast("All current trackers already blocked"); return; }
-  if (!confirm(`Add ${fresh.length} tracker domains to the block list?\n\n${fresh.slice(0, 12).join(", ")}${fresh.length > 12 ? "…" : ""}`)) return;
-  state.rules.block.push(...fresh);
+  // Domains you log into reach a lot of sites too, so this preset used to sweep
+  // them up — blocking google.com here is what wedges Google sign-in.
+  const login = fresh.filter((d) => authProviders().some((p) => d === p || d.endsWith("." + p)));
+  const safe = fresh.filter((d) => !login.includes(d));
+  if (!safe.length) { toast("Only sign-in domains matched — nothing blocked"); return; }
+  const note = login.length
+    ? `\n\nSkipping ${login.length} sign-in domain${login.length === 1 ? "" : "s"}: ${login.join(", ")}`
+    : "";
+  if (!confirm(`Add ${safe.length} tracker domains to the block list?\n\n${safe.slice(0, 12).join(", ")}${safe.length > 12 ? "…" : ""}${note}`)) return;
+  state.rules.block.push(...safe);
   await saveRules(state.rules);
+  const res = await purgeForRules(safe);
   renderRules();
-  toast(`Blocking ${fresh.length} trackers — their cookies now die on arrival`);
+  toast(`Blocking ${safe.length} trackers${purgeNote(res)}.`);
+  refresh();
 }
 $("rule-preset-trackers").addEventListener("click", blockAllTrackers);
+
+// ---- sign-in repair ----
+// When a login flow is wedged ("Something went wrong / Restart"), the session
+// cookies are stale in a way the site can't recover from on its own. Clearing
+// exactly those — and nothing else — forces a clean re-login.
+async function repairSignIn() {
+  const sel = $("rule-repair-provider");
+  const suffix = sel.value;
+  const targets = authCookiesFor(state.cookies, suffix);
+  if (!targets.length) {
+    toast(`No ${suffix} sign-in cookies found — nothing to repair`);
+    return;
+  }
+  const names = [...new Set(targets.map((c) => c.name))].sort();
+  if (!confirm(
+    `Delete ${targets.length} ${suffix} sign-in cookie${targets.length === 1 ? "" : "s"}?\n\n` +
+    `${names.slice(0, 14).join(", ")}${names.length > 14 ? "…" : ""}\n\n` +
+    `You will be signed out of ${suffix} and can log back in fresh. ` +
+    `Preferences and ad cookies (NID etc.) are left alone. Other sites are untouched.`
+  )) return;
+
+  let removed = 0, failed = 0;
+  for (const c of targets) {
+    try { await removeCookie(c); removed++; } catch { failed++; }
+  }
+  if (removed) {
+    await logDeletions([{ domain: suffix, count: removed, source: "sign-in repair" }]);
+  }
+  toast(failed
+    ? `Removed ${removed} of ${targets.length} — ${failed} could not be deleted`
+    : `Cleared ${removed} ${suffix} sign-in cookies — sign in again for a clean session`, !!failed);
+  refresh();
+}
+
+function initRepair() {
+  const sel = $("rule-repair-provider");
+  if (!sel) return;
+  sel.innerHTML = authProviders()
+    .map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  $("rule-repair-go").addEventListener("click", repairSignIn);
+}
+initRepair();
 
 async function blockAllAdServing() {
   const ads = state.rows.filter((r) => r.adServing).map((r) => r.domain);
@@ -589,8 +793,10 @@ async function blockAllAdServing() {
   if (!confirm(`Block ${fresh.length} known ad-serving domains? Nothing you log into is on this list.\n\n${fresh.slice(0, 12).join(", ")}${fresh.length > 12 ? "…" : ""}`)) return;
   state.rules.block.push(...fresh);
   await saveRules(state.rules);
+  const res = await purgeForRules(fresh);
   renderRules();
-  toast(`Blocking ${fresh.length} ad-serving domains — their cookies now die on arrival`);
+  toast(`Blocking ${fresh.length} ad-serving domains${purgeNote(res)}.`);
+  refresh();
 }
 $("rule-preset-adserving").addEventListener("click", blockAllAdServing);
 
@@ -630,20 +836,44 @@ async function loadAlerts() {
 }
 
 // ---- deletion log ----
+function dayLabel(ts) {
+  const d = new Date(ts); d.setHours(0, 0, 0, 0);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - d) / DAY_MS);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  return new Date(ts).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+}
+
 function renderDeleteLog() {
+  let lastDay = null;
   $("delete-log").innerHTML = state.deleteLog.slice(0, 200).map((e, i) => {
-    const pseudo = e.domain.startsWith("(");
-    const dom = pseudo
-      ? `<span class="mono al-dom">${esc(e.domain)}</span>`
-      : `<span class="lnk mono al-dom" data-d="${esc(e.domain)}" title="open info page">${esc(e.domain)}</span>`;
-    return `
+    const label = dayLabel(e.at);
+    let head = "";
+    if (label !== lastDay) {
+      lastDay = label;
+      const dayTotal = state.deleteLog
+        .filter((x) => dayLabel(x.at) === label)
+        .reduce((a, x) => a + (x.count ?? 0), 0);
+      head = `<li class="dl-day"><span>${esc(label)}</span><span class="dl-day-n">${dayTotal.toLocaleString()} cookies</span></li>`;
+    }
+    return head + renderDeleteRow(e, i);
+  }).join("") || '<li class="empty">Nothing deleted yet — records appear here with dates as you clean house.</li>';
+}
+
+function renderDeleteRow(e, i) {
+  const pseudo = e.domain.startsWith("(");
+  const dom = pseudo
+    ? `<span class="mono al-dom">${esc(e.domain)}</span>`
+    : `<span class="lnk mono al-dom" data-d="${esc(e.domain)}" title="open info page">${esc(e.domain)}</span>`;
+  return `
     <li>
       <span class="mono dim al-when" title="${new Date(e.at).toLocaleString()}">${fmtAgo(e.at)}</span>
       ${dom}
-      <span class="al-msg">${e.name ? esc(e.name) + " · " : ""}${e.count} cookie${e.count === 1 ? "" : "s"} · ${esc(e.source)}</span>
+      <span class="al-msg">${e.name ? esc(e.name) + " · " : ""}<b>${(e.count ?? 0).toLocaleString()}</b> cookie${e.count === 1 ? "" : "s"}</span>
+      <span class="src-tag">${esc(e.source)}</span>
       <button class="dl-x" data-i="${i}" title="remove this record">×</button>
     </li>`;
-  }).join("") || '<li class="empty">Nothing deleted yet — records appear here with dates as you clean house.</li>';
 }
 
 $("delete-log").addEventListener("click", async (e) => {

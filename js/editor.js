@@ -1,6 +1,7 @@
 // Cookie editor: full CRUD, bulk delete, protected-domain guard.
 
 import { bare, removeCookie, setCookie, isProtected, fmtExpiry, logDeletions, blockedChip } from "./data.js";
+import { canDelete } from "./authguard.js";
 
 let state = null; // set by app.js: { rows, rules, refresh, toast }
 
@@ -104,16 +105,23 @@ export async function bulkDeleteRows(rows, label) {
   let msg = `Delete ${total} cookies across ${doomed.length} domains (${label})?`;
   if (skipped.length) msg += `\n\nSkipping ${skipped.length} protected domain(s): ${skipped.map((s) => s.domain).join(", ")}`;
   if (!confirm(msg)) return;
-  let n = 0;
+  let n = 0, spared = 0;
   const entries = [];
   for (const r of doomed) {
     let k = 0;
-    for (const c of r.list) { try { await removeCookie(c); k++; } catch {} }
+    for (const c of r.list) {
+      // Never let a bulk sweep take a session cookie with it — that is what
+      // wedges a sign-in flow. Use "Repair a broken sign-in" to clear those.
+      if (!canDelete(c, rules).ok) { spared++; continue; }
+      try { await removeCookie(c); k++; } catch {}
+    }
     n += k;
     if (k) entries.push({ domain: r.domain, count: k, source: "bulk delete" });
   }
   await logDeletions(entries);
-  state.toast(`Deleted ${n} cookies. Protected domains untouched.`);
+  state.toast(
+    `Deleted ${n} cookies. Protected domains untouched.` +
+    (spared ? ` ${spared} sign-in cookie${spared === 1 ? "" : "s"} kept.` : ""));
   state.refresh();
 }
 

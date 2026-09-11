@@ -10,12 +10,30 @@
 //
 // Pure module: no chrome.* calls, so it runs under `node --test`.
 
+// Hosts whose entire job is signing you in or running a logged-in app. Every
+// cookie on these is protected regardless of name, because chasing individual
+// names loses: Gmail alone sets GMAIL_LF and four __Host-GMAIL_SCH* variants
+// that a name list won't anticipate, and losing any of them wedges the mailbox
+// with "your account is temporarily unavailable". None of these hosts serve
+// ad-tracking cookies, so blanket protection costs nothing.
+export const AUTH_HOSTS = [
+  "accounts.google.com",
+  "mail.google.com",
+  "login.microsoftonline.com",
+  "login.live.com",
+  "appleid.apple.com",
+  "login.okta.com",
+  "auth0.com",
+  "duosecurity.com",
+];
+
 // domain suffix -> session/auth cookie names on it.
 // "*" inside a name is a single wildcard run (e.g. __Secure-*PSID).
 export const AUTH_COOKIES = {
   "google.com": [
     "SID", "HSID", "SSID", "APISID", "SAPISID", "SIDCC", "LSID", "OSID",
-    "ACCOUNT_CHOOSER", "LSOLH", "GMAIL_AT", "COMPASS", "SMSV",
+    "ACCOUNT_CHOOSER", "LSOLH", "COMPASS", "SMSV",
+    "GMAIL_*", "__Host-GMAIL_*",
     "__Secure-*PSID", "__Secure-*PAPISID", "__Secure-*PSIDCC", "__Secure-*PSIDTS",
     "__Secure-OSID", "__Host-*PLSID", "__Host-GAPS",
   ],
@@ -49,6 +67,8 @@ function nameMatches(name, pattern) {
 /** True when this cookie is a login/session cookie for a known auth provider. */
 export function isAuthCookie(cookie) {
   const host = bare(cookie.domain ?? "");
+  // Dedicated auth hosts are protected wholesale — name matching can't keep up.
+  if (AUTH_HOSTS.some((h) => domainMatches(host, h))) return true;
   for (const [suffix, names] of Object.entries(AUTH_COOKIES)) {
     if (!domainMatches(host, suffix)) continue;
     if (names.some((n) => nameMatches(cookie.name, n))) return true;
@@ -58,10 +78,9 @@ export function isAuthCookie(cookie) {
 
 /** Every auth cookie in `cookies` belonging to the given provider suffix. */
 export function authCookiesFor(cookies, suffix) {
-  const names = AUTH_COOKIES[suffix] ?? [];
-  return cookies.filter(
-    (c) => domainMatches(c.domain ?? "", suffix) && names.some((n) => nameMatches(c.name, n)),
-  );
+  // Reuse isAuthCookie so repair covers auth hosts too — repairing google.com
+  // must clear accounts.google.com and mail.google.com, not just the apex.
+  return cookies.filter((c) => domainMatches(c.domain ?? "", suffix) && isAuthCookie(c));
 }
 
 /** Providers we know how to repair, for the Rules-tab dropdown. */

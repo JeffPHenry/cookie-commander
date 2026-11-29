@@ -203,3 +203,36 @@ export function unblockSite(rules, domain) {
   const hit = list.filter((r) => under(host, r));
   return { rules: hit.length ? { ...rules, block: list.filter((r) => !hit.includes(r)) } : rules, removed: hit };
 }
+
+// ---- many at once ----
+
+/**
+ * Block several domains in one go. Whitelisted ones are left out and reported, so a
+ * "select all" can never lock the user out of a site they rely on.
+ * Returns { rules, added, already, skipped }; the input is not modified.
+ */
+export function blockMany(rules, domains) {
+  const block = [...(rules.block ?? [])];
+  const added = [], already = [], skipped = [];
+  for (const raw of new Set(domains)) {
+    const d = clean(raw);
+    if (!d) continue;
+    if (isWhitelisted(d, rules)) { skipped.push(d); continue; }
+    if (block.some((r) => under(d, r))) { already.push(d); continue; }
+    block.push(d);
+    added.push(d);
+  }
+  return { rules: { ...rules, block }, added, already, skipped };
+}
+
+/** Lift the block on several domains. Returns { rules, removed } with the rules that went. */
+export function unblockMany(rules, domains) {
+  let next = rules;
+  const removed = [];
+  for (const d of new Set(domains)) {
+    const r = unblockSite(next, d);
+    next = r.rules;
+    removed.push(...r.removed);
+  }
+  return { rules: next, removed: [...new Set(removed)] };
+}

@@ -219,3 +219,30 @@ test("unblocking lifts the rule on the domain or its parent, and nothing else", 
   const same = { block: ["criteo.com"] };
   assert.equal(unblockSite(same, "taboola.com").rules, same);
 });
+
+// ---- many at once ----
+import { blockMany, unblockMany } from "../js/trusted.js";
+
+test("blocking a selection adds the new ones and leaves the whitelist alone", () => {
+  const before = { block: ["taboola.com"], protected: ["chase.com"], trusted: { google: "services" } };
+  const r = blockMany(before, ["criteo.com", "chase.com", "youtube.com", "taboola.com", "ads.taboola.com", "criteo.com", "doubleclick.net"]);
+  assert.deepEqual(r.added, ["criteo.com", "doubleclick.net"]);
+  assert.deepEqual(r.skipped, ["chase.com", "youtube.com"]);
+  assert.deepEqual(r.already, ["taboola.com", "ads.taboola.com"]);
+  assert.deepEqual(r.rules.block, ["taboola.com", "criteo.com", "doubleclick.net"]);
+  assert.deepEqual(before.block, ["taboola.com"], "the original rules are not changed");
+});
+
+test("selecting everything can never block a whitelisted site", () => {
+  const rules = { block: [], protected: ["chase.com", "github.com"], trusted: { google: "all" } };
+  const r = blockMany(rules, ["chase.com", "secure.chase.com", "github.com", "google.com", "doubleclick.net"]);
+  assert.deepEqual(r.added, []);
+  assert.equal(r.skipped.length, 5);
+  assert.deepEqual(r.rules.block, []);
+});
+
+test("unblocking a selection lifts each rule once", () => {
+  const r = unblockMany({ block: ["criteo.com", "taboola.com", "adnxs.com"] }, ["criteo.com", "ads.taboola.com", "nothing.com", "criteo.com"]);
+  assert.deepEqual(r.rules.block, ["adnxs.com"]);
+  assert.deepEqual(r.removed.sort(), ["criteo.com", "taboola.com"]);
+});

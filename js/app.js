@@ -3,7 +3,7 @@
 import { loadEverything, saveRules, fmtAgo, fmtExpiry, isProtected, isBlocked, blockedChip, removeCookie, logDeletions } from "./data.js";
 import { lookup } from "./trackerdb.js";
 import { canDelete, authCookiesFor, authProviders } from "./authguard.js";
-import { COMPANIES, ownerOf, isTrusted, trustedName, setTrust, isWhitelisted, whitelistSite, whitelistSuggestions, cleanDomain, unwhitelistSite, unblockSite } from "./trusted.js";
+import { COMPANIES, ownerOf, blockMany, unblockMany, isTrusted, trustedName, setTrust, isWhitelisted, whitelistSite, whitelistSuggestions, cleanDomain, unwhitelistSite, unblockSite } from "./trusted.js";
 import { HAS, platform } from "./platform.js";
 import { remember, prune, rosterList, stableOrder, isFollower } from "./roster.js";
 import { drawTreemap, drawGraph, drawHeatmap, drawKills, stopViz, setBlockContext } from "./viz.js";
@@ -195,7 +195,8 @@ function renderHome(trackers) {
     // No cookies and no rule: it is not following you this minute, but nothing stops it.
     const idle = x.cleared && !blocked && !allowed;
     const isOpen = openRows.has(x.domain);
-    return `<tr class="rw ${blocked ? "blocked" : allowed ? "allowed" : "following"}${isOpen ? " open" : ""}" data-d="${esc(x.domain)}">
+    return `<tr class="rw ${blocked ? "blocked" : allowed ? "allowed" : "following"}${isOpen ? " open" : ""}${picked.home.has(x.domain) ? " picked" : ""}" data-d="${esc(x.domain)}">
+      <td class="pick-cell">${pickBox("home", x.domain, name)}</td>
       <td class="rw-co"><button class="rw-exp" aria-expanded="${isOpen}" aria-label="${isOpen ? "Hide" : "Show"} details for ${esc(name)}"><span class="rw-chev" aria-hidden="true"></span><span class="rw-dot" aria-hidden="true"></span><span class="rw-name">${esc(name)}</span></button></td>
       <td class="rw-what">${esc(what)}</td>
       <td class="rw-reach num">${reach}</td>
@@ -204,13 +205,15 @@ function renderHome(trackers) {
         aria-label="${blocked ? `${esc(name)} is blocked. Switch off to allow it again` : allowed ? `${esc(name)} is on your whitelist` : `${esc(name)} is following you. Switch on to block it`}" /></td>
     </tr>${isOpen ? detailRow(x, who) : ""}`;
   };
+  shown.home = list.map((x) => x.domain);
+  for (const d of [...picked.home]) if (!shown.home.includes(d)) picked.home.delete(d);
   const nBlocked = list.filter((x) => isBlocked(x.domain, state.rules)).length;
   const nFollowing = list.filter((x) => !x.cleared && !isBlocked(x.domain, state.rules) && !isWhitelisted(x.domain, state.rules)).length;
   $("ov-worst").innerHTML = list.length
     ? `<table class="grid">
         <thead>
-          <tr class="rs-head"><th colspan="5"><span class="tally following">${nFollowing} following you</span><span class="tally blocked">${nBlocked} blocked</span><span class="tally-acts">${state.homeOpen ? `<button class="btn accent sm" id="vd-block">Block ${state.homeOpen === 1 ? "it" : "all " + state.homeOpen}</button>` : ""}<button class="btn sm" id="vd-whitelist">${state.homeListed ? "Edit whitelist" : "Add sites to the whitelist"}</button></span></th></tr>
-          <tr class="sortable">${[["name", "Company", ""], ["what", "What it is", ""], ["reach", "Sees you on", "num"], ["status", "Status", ""], ["status", "Block", ""]]
+          <tr class="rs-head"><th colspan="6">${picked.home.size ? bulkBar("home") : `<span class="tally following">${nFollowing} following you</span><span class="tally blocked">${nBlocked} blocked</span><span class="tally-acts">${state.homeOpen ? `<button class="btn accent sm" id="vd-block">Block ${state.homeOpen === 1 ? "it" : "all " + state.homeOpen}</button>` : ""}<button class="btn sm" id="vd-whitelist">${state.homeListed ? "Edit whitelist" : "Add sites to the whitelist"}</button></span>`}</th></tr>
+          <tr class="sortable"><th class="pick-cell">${pickAllBox("home")}</th>${[["name", "Company", ""], ["what", "What it is", ""], ["reach", "Sees you on", "num"], ["status", "Status", ""], ["status", "Block", ""]]
             .map(([k, label, cls], i) => `<th scope="col" class="${cls}" data-k="${k}" ${homeSort.k === k && (k !== "status" || i === homeSort.col) ? `data-dir="${homeSort.dir}" aria-sort="${homeSort.dir === "asc" ? "ascending" : "descending"}"` : ""} data-col="${i}" tabindex="0" aria-label="${label}, sortable">${label}</th>`).join("")}</tr>
         </thead>
         <tbody>${list.map(row).join("")}</tbody>
@@ -227,6 +230,82 @@ $("ov-cards").addEventListener("click", (e) => {
   else { switchTab("rules"); showRulesSec(c.dataset.go); }
 });
 // The one switch: on stops that company, off lets it back.
+// ---- tick several, then act on them all ----
+const picked = { home: new Set(), domains: new Set() }; // ticked domains, per table
+let shown = { home: [], domains: [] };                  // the domains each table is showing, for "select all"
+
+function bulkBar(scope) {
+  const n = picked[scope].size;
+  return `<span class="bulk" data-scope="${scope}">
+    <b>${n} selected</b>
+    <button class="btn sm" data-bulk="block">Block</button>
+    <button class="btn sm" data-bulk="delete">Block and delete</button>
+    <button class="btn sm" data-bulk="unblock">Unblock</button>
+    <button class="btn ghost sm" data-bulk="clear">Clear</button>
+  </span>`;
+}
+const pickBox = (scope, d, label) =>
+  `<input type="checkbox" class="pick" data-scope="${scope}" data-d="${esc(d)}" ${picked[scope].has(d) ? "checked" : ""} aria-label="Select ${esc(label)}" />`;
+function pickAllBox(scope) {
+  const all = shown[scope];
+  const n = all.filter((d) => picked[scope].has(d)).length;
+  return `<input type="checkbox" class="pick-all" data-scope="${scope}" ${all.length && n === all.length ? "checked" : ""} data-some="${n > 0 && n < all.length}" aria-label="Select all ${all.length}" />`;
+}
+function rerender(scope) { if (scope === "home") renderOverview(); else renderExplore(); }
+
+async function bulk(scope, act) {
+  const domains = [...picked[scope]];
+  if (act === "clear" || !domains.length) { picked[scope].clear(); rerender(scope); return; }
+  if (act === "unblock") {
+    const r = unblockMany(state.rules, domains);
+    if (!r.removed.length) { toast("None of those are blocked."); return; }
+    state.rules = r.rules;
+    await saveRules(state.rules);
+    picked[scope].clear();
+    renderRules();
+    toast(`Unblocked ${r.removed.length}. ${r.removed.length === 1 ? "It" : "They"} can follow you again.`);
+    refresh();
+    return;
+  }
+  const r = blockMany(state.rules, domains);
+  const targets = [...r.added, ...r.already];
+  if (!targets.length) { toast(`Nothing to block: ${r.skipped.length === 1 ? "that one is" : "all " + r.skipped.length + " are"} on your whitelist.`, true); return; }
+  const wipe = act === "delete";
+  if (wipe && !confirm(`Block ${targets.length} and delete ${targets.length === 1 ? "its" : "their"} cookies?\n\nDeleted cookies can't be brought back.` +
+      (r.skipped.length ? `\n\n${r.skipped.length} on your whitelist will be left alone.` : ""))) return;
+  state.rules = r.rules;
+  await saveRules(state.rules);
+  const res = wipe ? await purgeForRules(targets) : null;
+  picked[scope].clear();
+  renderRules();
+  const skipped = r.skipped.length ? ` Left ${r.skipped.length} on your whitelist alone.` : "";
+  toast(wipe
+    ? `Blocked ${targets.length} and deleted ${res.removed.toLocaleString()} cookie${res.removed === 1 ? "" : "s"}.${skipped}`
+    : `Blocked ${targets.length}. Their cookies were kept; new ones die on arrival.${skipped}`);
+  refresh();
+}
+
+// One listener for both tables: ticks, select-all and the bar's buttons.
+document.addEventListener("change", (e) => {
+  const one = e.target.closest("input.pick");
+  if (one) {
+    const set = picked[one.dataset.scope];
+    one.checked ? set.add(one.dataset.d) : set.delete(one.dataset.d);
+    rerender(one.dataset.scope);
+    return;
+  }
+  const all = e.target.closest("input.pick-all");
+  if (all) {
+    const scope = all.dataset.scope;
+    if (all.checked) shown[scope].forEach((d) => picked[scope].add(d)); else shown[scope].forEach((d) => picked[scope].delete(d));
+    rerender(scope);
+  }
+});
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-bulk]");
+  if (b) { e.stopPropagation(); bulk(b.closest(".bulk").dataset.scope, b.dataset.bulk); }
+});
+
 // ---- a company's details, dropped open under its row ----
 const openRows = new Set(); // domains whose details are showing; survives re-renders
 let homeOrder = [];          // the order last shown, so rows hold their place when a switch is flipped
@@ -246,7 +325,7 @@ function detailRow(x, who) {
   const names = new Map();
   for (const c of x.list ?? []) names.set(c.name, (names.get(c.name) ?? 0) + 1);
   const cookieNames = [...names].sort((a, b) => b[1] - a[1]);
-  return `<tr class="rw-detail"><td colspan="5">
+  return `<tr class="rw-detail"><td colspan="6">
     <div class="dt">
       <p class="dt-desc">${esc(who.desc ?? "")}</p>
       <p class="dt-host">Domain <span class="dom">${esc(x.domain)}</span></p>
@@ -278,14 +357,15 @@ function sortHome(th) {
   document.querySelector(`#ov-worst th[data-col="${col}"]`)?.focus();
 }
 $("ov-worst").addEventListener("keydown", (e) => {
-  const th = e.target.closest("tr.sortable th");
+  const th = e.target.closest("tr.sortable th[data-k]");
   if (th && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); sortHome(th); }
 });
 
 $("ov-worst").addEventListener("click", (e) => {
   if (e.target.closest("input")) return;
-  const th = e.target.closest("tr.sortable th");
+  const th = e.target.closest("tr.sortable th[data-k]");
   if (th) { sortHome(th); return; }
+  if (e.target.closest(".pick-cell") || e.target.closest(".bulk")) return; // ticking is not "open details"
   const full = e.target.closest("[data-full]");
   if (full) { openInfo(full.dataset.full); return; }
   const close = e.target.closest("[data-close]");
@@ -301,7 +381,7 @@ $("ov-worst").addEventListener("click", (e) => {
 });
 $("ov-worst").addEventListener("change", async (e) => {
   const sw = e.target.closest("input.stop");
-  if (!sw) return;
+  if (!sw) return; // tick boxes are handled by the shared listener
   const d = sw.dataset.d;
   if (sw.checked) {
     if (!(await blockWithChoice(d))) sw.checked = false; // cancelled: the switch goes back
@@ -670,10 +750,15 @@ function renderExplore() {
     return exSort.dir === "asc" ? v : -v;
   });
   $("ex-count").textContent = rows.length + " / " + state.rows.length;
+  shown.domains = rows.slice(0, 800).map((r) => r.domain);
+  for (const d of [...picked.domains]) if (!shown.domains.includes(d)) picked.domains.delete(d);
+  $("ex-pick-all").innerHTML = pickAllBox("domains");
+  $("ex-bulk").innerHTML = picked.domains.size ? bulkBar("domains") : "";
   $("ex-rows").innerHTML = rows.slice(0, 800).map((r) => {
     const who = lookup(r);
     return `
-    <tr>
+    <tr class="${picked.domains.has(r.domain) ? "picked" : ""}">
+      <td class="pick-cell">${pickBox("domains", r.domain, r.domain)}</td>
       <td class="dom-cell"><span class="dom lnk" data-d="${esc(r.domain)}" title="open info page for ${esc(r.domain)}">${esc(r.domain)}</span>
         ${who.known ? `<span class="dom-who">${esc(who.name)}, ${esc(who.cat.charAt(0).toLowerCase() + who.cat.slice(1))}</span>` : ""}</td>
       <td><span class="chip ${r.tier === "tracker" ? "t3" : r.tier === "shared" ? "t2" : "t1"}">${r.tier}</span>
@@ -685,7 +770,7 @@ function renderExplore() {
       <td class="num">${r.expired || "—"}</td>
       <td class="acts-cell">${rowActions(r)}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="8" class="empty">Nothing matches. Try another filter or clear the search.</td></tr>`;
+  }).join("") || `<tr><td colspan="9" class="empty">Nothing matches. Try another filter or clear the search.</td></tr>`;
 }
 
 document.querySelectorAll("#ex-table thead th").forEach((th) => {

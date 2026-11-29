@@ -861,3 +861,18 @@ dialog.ask > p { font-size: 14px; color: var(--dim); margin-top: 6px; }
 .ask-foot { display: flex; justify-content: flex-end; margin-top: 16px; }
 
 th.acts-h, td.acts-cell { padding-right: 16px; }
+
+/* ---- tick several, then act: checkbox column and the bar that appears ---- */
+.pick-cell { width: 1%; padding-left: 14px !important; padding-right: 6px !important; text-align: center; }
+input.pick, input.pick-all { appearance: none; -webkit-appearance: none; width: 17px; height: 17px; margin: 0; vertical-align: middle; cursor: pointer;
+  border: 1.5px solid var(--line-bright); border-radius: 4px; background: var(--ground); display: inline-grid; place-content: center; }
+input.pick:hover, input.pick-all:hover { border-color: var(--dim); }
+input.pick:checked, input.pick-all:checked, input.pick-all[data-some="true"] { background: var(--caramel); border-color: var(--caramel); }
+input.pick:checked::after, input.pick-all:checked::after { content: ""; width: 9px; height: 5px; border-left: 2px solid #241703; border-bottom: 2px solid #241703; transform: translateY(-1px) rotate(-45deg); }
+input.pick-all[data-some="true"]:not(:checked)::after { content: ""; width: 9px; height: 2px; background: #241703; }
+input.pick:focus-visible, input.pick-all:focus-visible { outline: 2px solid var(--caramel); outline-offset: 2px; }
+tr.picked > td { background: rgba(219,165,97,.07); }
+.bulk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bulk b { font: 600 14px var(--sans); margin-right: 6px; }
+.ex-bulk:empty { display: none; }
+.ex-bulk { padding: 10px 14px; margin-bottom: 10px; border: 1px solid var(--line-bright); border-radius: 8px; background: var(--panel); }

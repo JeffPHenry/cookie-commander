@@ -859,3 +859,5 @@ dialog.ask > p { font-size: 14px; color: var(--dim); margin-top: 6px; }
 .ask-opt:hover { border-color: var(--caramel); }
 .ask-opt:focus-visible { outline: 2px solid var(--caramel); outline-offset: 2px; }
 .ask-foot { display: flex; justify-content: flex-end; margin-top: 16px; }
+
+th.acts-h, td.acts-cell { padding-right: 16px; }

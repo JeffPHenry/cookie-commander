@@ -69,3 +69,27 @@ test("a company that appears later is added at the end, and a vanished one leave
   const list = [tracker("b.com", 5), tracker("new2.com", 2), tracker("new1.com", 30)];
   assert.deepEqual(stableOrder(list, ["a.com", "b.com"], byReach).map((x) => x.domain), ["b.com", "new1.com", "new2.com"]);
 });
+
+// ---- who counts as following you ----
+import { isFollower } from "../js/roster.js";
+
+test("a young browser still shows its followers: known ad companies count at any reach", () => {
+  assert.equal(isFollower({ domain: "criteo.com", tier: "shared", reach: 3, adServing: true, visits: 0 }), true);
+  assert.equal(isFollower({ domain: "www.googleadservices.com", tier: "first-party", reach: 1, adServing: true, visits: 0 }), true);
+});
+
+test("seen inside two or more sites you never visited it from counts", () => {
+  assert.equal(isFollower({ domain: "scorecardresearch.com", tier: "shared", reach: 3, adServing: false, visits: 0 }), true);
+  assert.equal(isFollower({ domain: "api.hcaptcha.com", tier: "shared", reach: 2, adServing: false, visits: 0 }), true);
+});
+
+test("a site you actually visit is not a follower just for being embedded elsewhere", () => {
+  assert.equal(isFollower({ domain: "claude.ai", tier: "shared", reach: 2, adServing: false, visits: 5 }), false);
+  assert.equal(isFollower({ domain: "youtube.com", tier: "shared", reach: 2, adServing: false, visits: 248 }), false);
+});
+
+test("wide reach always counts, and an ordinary first-party site never does", () => {
+  assert.equal(isFollower({ domain: "big.com", tier: "tracker", reach: 9, adServing: false, visits: 40 }), true);
+  assert.equal(isFollower({ domain: "nytimes.com", tier: "first-party", reach: 1, adServing: false, visits: 12 }), false);
+  assert.equal(isFollower(undefined), false);
+});

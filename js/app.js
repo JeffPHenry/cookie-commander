@@ -5,7 +5,7 @@ import { lookup } from "./trackerdb.js";
 import { canDelete, authCookiesFor, authProviders } from "./authguard.js";
 import { COMPANIES, ownerOf, isTrusted, trustedName, setTrust, isWhitelisted, whitelistSite, whitelistSuggestions, cleanDomain, unwhitelistSite, unblockSite } from "./trusted.js";
 import { HAS, platform } from "./platform.js";
-import { remember, prune, rosterList, stableOrder } from "./roster.js";
+import { remember, prune, rosterList, stableOrder, isFollower } from "./roster.js";
 import { drawTreemap, drawGraph, drawHeatmap, drawKills, stopViz, setBlockContext } from "./viz.js";
 import { initEditor, renderEditor, initForm, bulkDeleteRows } from "./editor.js";
 
@@ -82,7 +82,7 @@ $("refresh").addEventListener("click", refresh);
 function renderOverview() {
   const r = state.rows;
   const total = r.reduce((a, x) => a + x.cookies, 0);
-  const trackers = r.filter((x) => x.tier === "tracker");
+  const trackers = r.filter(isFollower); // who is following you: see isFollower in roster.js
   const expired = r.reduce((a, x) => a + x.expired, 0);
   const xsite = r.reduce((a, x) => a + x.sameSiteNone, 0);
   const top = [...trackers].sort((a, b) => b.reach - a.reach)[0];
@@ -417,7 +417,7 @@ function tilePrimary(key) {
 }
 
 function tileMenuItems(key) {
-  const trackers = () => state.rows.filter((x) => x.tier === "tracker");
+  const trackers = () => state.rows.filter(isFollower);
   switch (key) {
     case "total": return [
       ["Open in Domains", () => gotoExplore("all", "cookies")],
@@ -654,6 +654,7 @@ function exFiltered() {
     : exTier === "ad" ? r.adServing
     : exTier === "whitelisted" ? isWhitelisted(r.domain, state.rules)
     : exTier === "blocked" ? isBlocked(r.domain, state.rules)
+    : exTier === "tracker" ? isFollower(r)
     : r.tier === exTier;
   const who = (r) => { const w = lookup(r); return w.known ? w.name.toLowerCase() : ""; };
   return state.rows.filter((r) => inTier(r) && (!q || r.domain.toLowerCase().includes(q) || who(r).includes(q)));
@@ -1200,7 +1201,7 @@ document.querySelectorAll(".rule-add").forEach((form) => {
 });
 
 async function blockAllTrackers() {
-  const trackers = state.rows.filter((r) => r.tier === "tracker").map((r) => r.domain);
+  const trackers = state.rows.filter(isFollower).map((r) => r.domain);
   const fresh = trackers.filter((d) => !state.rules.block.includes(d) && !isWhitelisted(d, state.rules));
   if (!fresh.length) { toast("All current trackers already blocked"); return; }
   // Domains you log into reach a lot of sites too, so this preset used to sweep

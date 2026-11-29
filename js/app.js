@@ -828,11 +828,6 @@ $("ex-copy").addEventListener("click", async () => {
   } catch { toast("Could not copy: the browser refused clipboard access.", true); }
 });
 
-$("ex-nuke").addEventListener("click", () => {
-  const rows = exFiltered();
-  const label = (exTier === "all" ? "all types" : exTier) + ($("ex-q").value ? `, matching "${$("ex-q").value}"` : "");
-  bulkDeleteRows(rows, label);
-});
 
 // ---- domain info dialog ----
 let infoRow = null;

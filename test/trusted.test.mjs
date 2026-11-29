@@ -29,6 +29,25 @@ test("Google's ad network is a separate part, even under google.com", () => {
   }
 });
 
+test("a google.<something> that is not a real Google country site is not Google", () => {
+  // anyone can register these; trusting them would make a stranger's cookies unblockable
+  for (const d of ["google.xyz", "google.vip", "google.cam", "www.google.xyz", "google.co.xx", "google.com.zz",
+    "google.dev.evil.com", "google.de.evil.com", "google.co.uk.evil.example"]) {
+    assert.equal(ownerOf(d), null, d);
+  }
+});
+
+test("adservice only counts as Google's ad network on a real Google site", () => {
+  for (const d of ["adservice.google.evil.com", "adservice.google.xyz", "adservice.google.", "x.adservice.google.evil.com",
+    "adservice.google.com.evil.com", "notadservice.google.de.evil.com"]) {
+    assert.equal(ownerOf(d), null, d);
+  }
+  assert.deepEqual(ownerOf("adservice.google.co.uk"), { company: "google", part: "ads" });
+  assert.deepEqual(ownerOf("pagead.adservice.google.com"), { company: "google", part: "ads" });
+  // a host merely beginning with "adservice" is still an ordinary Google subdomain
+  assert.deepEqual(ownerOf("notadservice.google.de"), { company: "google", part: "services" });
+});
+
 test("lookalikes and other companies are not Google", () => {
   for (const d of ["notgoogle.com", "google.com.evil.example", "googleevil.com", "mygoogle.co.uk.example.com",
     "criteo.com", "facebook.com", "youtube.com.example.org", "", null, undefined]) {

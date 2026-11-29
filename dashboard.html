@@ -45,8 +45,10 @@
         <button class="seg" data-f="first-party">first-party</button>
         <button class="seg" data-f="whitelisted">whitelisted</button>
         <button class="seg" data-f="blocked">blocked</button>
+        <button class="seg" data-f="unknown" title="following you, but not in the built-in database">unknown</button>
       </div>
       <span class="mono dim" id="ex-count"></span>
+      <button class="btn" id="ex-copy" title="Copy the domains shown, with their cookie names, to paste elsewhere. Cookie values are never copied.">copy list</button>
       <button class="btn danger" id="ex-nuke">delete all shown</button>
     </div>
     <div id="ex-bulk" class="ex-bulk"></div>
@@ -217,6 +219,7 @@
       </section>
     </div>
   </main>
+  <p class="foot dim" id="db-size"></p>
 </div>
 
 <div id="ctx-menu" class="ctx-menu" hidden></div>
@@ -232,6 +235,7 @@
     <button class="btn ghost sm" id="info-close" aria-label="close">✕</button>
   </div>
   <p id="info-desc"></p>
+  <div id="info-carried" class="carried" hidden></div>
   <div class="stats-grid" id="info-grid"></div>
   <div id="info-sites-wrap">
     <h3>Seen inside these sites</h3>

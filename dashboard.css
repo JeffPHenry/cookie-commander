@@ -883,3 +883,12 @@ tr.picked > td { background: rgba(219,165,97,.07); }
 .bulk .btn:disabled:hover { background: var(--raised); }
 .bulk .btn.ghost:disabled:hover { background: transparent; }
 table.grid thead .rs-bulk th { padding-top: 8px; padding-bottom: 8px; }
+
+/* ---- the database showing through: known cookie names, what a site carries ---- */
+.site-chip.sig, .dt-chips .site-chip.sig { border-color: rgba(219,165,97,.6); color: var(--caramel); }
+.dom-who.carries { color: var(--caramel); }
+.carried h3 { font: 600 13px var(--sans); margin-bottom: 4px; }
+.carried table.grid { margin-top: 8px; border: 1px solid var(--line); }
+.carried table.grid td { padding: 7px 10px; font-size: 13px; }
+.carried .site-chip { font: 12px var(--host); background: var(--ground); border: 1px solid var(--line); border-radius: 4px; padding: 2px 7px; }
+.foot { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12.5px; }

@@ -1,6 +1,6 @@
 // Data layer: cookies + history + activity, joined into per-domain stats.
 
-import { isAdServing } from "./trackerdb.js";
+import { isAdServing, kindOf } from "./trackerdb.js";
 import { historyByHost, HAS } from "./platform.js";
 
 export function bare(d) {
@@ -132,6 +132,7 @@ export function buildStats(cookies, byHost, activity) {
       reachSites: [...s.reach],
       tier: reach >= 5 ? "tracker" : reach >= 2 ? "shared" : "first-party",
       adServing: isAdServing(s.domain),
+      kind: kindOf(s.domain), // ads | tracking | benign | platform | site-tool | null
       expired: s.expired,
       session: s.session,
       secure: s.secure,

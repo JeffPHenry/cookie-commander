@@ -80,7 +80,7 @@ test("a young browser still shows its followers: known ad companies count at any
 
 test("seen inside two or more sites you never visited it from counts", () => {
   assert.equal(isFollower({ domain: "scorecardresearch.com", tier: "shared", reach: 3, adServing: false, visits: 0 }), true);
-  assert.equal(isFollower({ domain: "api.hcaptcha.com", tier: "shared", reach: 2, adServing: false, visits: 0 }), true);
+  assert.equal(isFollower({ domain: "unknown-widget.example", tier: "shared", reach: 2, adServing: false, visits: 0 }), true);
 });
 
 test("a site you actually visit is not a follower just for being embedded elsewhere", () => {
@@ -92,4 +92,19 @@ test("wide reach always counts, and an ordinary first-party site never does", ()
   assert.equal(isFollower({ domain: "big.com", tier: "tracker", reach: 9, adServing: false, visits: 40 }), true);
   assert.equal(isFollower({ domain: "nytimes.com", tier: "first-party", reach: 1, adServing: false, visits: 12 }), false);
   assert.equal(isFollower(undefined), false);
+});
+
+test("bot checks, consent banners and payments never count, however widely they are seen", () => {
+  assert.equal(isFollower({ domain: "api.hcaptcha.com", tier: "shared", reach: 2, kind: "benign", visits: 0 }), false);
+  assert.equal(isFollower({ domain: "cookielaw.org", tier: "tracker", reach: 40, kind: "benign", visits: 0 }), false);
+});
+
+test("an identity service or data broker counts even when seen on one site", () => {
+  assert.equal(isFollower({ domain: "rlcdn.com", tier: "first-party", reach: 1, kind: "tracking", adServing: false, visits: 0 }), true);
+  assert.equal(isFollower({ domain: "3lift.com", tier: "first-party", reach: 1, kind: "ads", adServing: true, visits: 0 }), true);
+});
+
+test("a tool one site installed is judged by reach, like any unknown", () => {
+  assert.equal(isFollower({ domain: "hotjar.com", tier: "first-party", reach: 1, kind: "site-tool", visits: 0 }), false);
+  assert.equal(isFollower({ domain: "hotjar.com", tier: "shared", reach: 3, kind: "site-tool", visits: 0 }), true);
 });

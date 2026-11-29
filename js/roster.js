@@ -68,12 +68,17 @@ export function stableOrder(list, order = [], cmp) {
  * The old rule was reach of 5 sites or more, which shows nothing in a young browser
  * profile where even Criteo has only reached 3. A domain counts when it:
  *  - has been seen inside 5 or more sites, or
- *  - is a known ad or tracking company, or
+ *  - is a known ad company, identity service or data broker (kind "ads" or "tracking"), or
  *  - has been seen inside 2 or more sites that the user never visited it from
  *    (a site you actually go to, like a video site embedded elsewhere, is not a follower).
  */
 export function isFollower(r) {
   if (!r) return false;
-  if (r.tier === "tracker" || r.adServing) return true;
+  // Consent banners, bot checks, payments and monitoring sit inside many sites
+  // without following anyone. They are never listed, however wide their reach.
+  if (r.kind === "benign") return false;
+  // Ad companies and identity/data brokers count on sight: following you is the business.
+  if (r.kind === "ads" || r.kind === "tracking" || r.adServing) return true;
+  if (r.tier === "tracker") return true;
   return (r.reach ?? 0) >= 2 && !(r.visits > 0);
 }

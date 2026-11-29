@@ -53,6 +53,8 @@ The service worker watches cookie writes and notifies you (macOS notification wi
 - `js/viz.js` — canvas visualizations
 - `js/editor.js` — CRUD + bulk delete with protected-domain guard
 - `js/app.js` — shell, home, domains table, timeline, rules
+- `js/orgs.js` — the database: 159 organizations, the 314 domains they set cookies from, their cookie names, and 99 signatures for tracker cookies set on a site's own domain (`_ga`, `_fbp`, `hubspotutk`). Hand-written; nothing is looked up online
+- `js/trackerdb.js` — lookups over it: who owns a domain, what kind of company it is (ads, tracking, benign, platform, site tool), which trackers a site carries
 - `js/trusted.js` — the whitelist: single sites, and whole companies (Google and everything it owns)
 - `js/roster.js` — remembers every company the Home list has shown, so a row never vanishes after its cookies are deleted
 - `dev/preview.py`, `dev/mock.js` — open the dashboard as a plain page with made-up data (`python3 dev/preview.py`); not used by the extension

@@ -1,7 +1,7 @@
 // App shell: tabs, overview, explore table, visualizations, rules. Editor lives in editor.js.
 
 import { loadEverything, saveRules, fmtAgo, fmtExpiry, isProtected, isBlocked, blockedChip, removeCookie, logDeletions } from "./data.js";
-import { lookup } from "./trackerdb.js";
+import { lookup, carriedBy, isKnownCookie, cookieSignature, dbSize } from "./trackerdb.js";
 import { canDelete, authCookiesFor, authProviders } from "./authguard.js";
 import { COMPANIES, ownerOf, blockMany, unblockMany, isTrusted, trustedName, setTrust, isWhitelisted, whitelistSite, whitelistSuggestions, cleanDomain, unwhitelistSite, unblockSite } from "./trusted.js";
 import { HAS, platform } from "./platform.js";
@@ -231,6 +231,19 @@ $("ov-cards").addEventListener("click", (e) => {
   else { switchTab("rules"); showRulesSec(c.dataset.go); }
 });
 // The one switch: on stops that company, off lets it back.
+// The trackers whose cookies sit on a site's own domain (_ga is Google Analytics, _fbp is
+// Meta). Worked out once per row from cookie names; values are never looked at.
+function carried(r) {
+  if (!r._carried) r._carried = carriedBy((r.list ?? []).map((c) => c.name));
+  return r._carried;
+}
+function carriedLine(r, max = 3) {
+  const c = carried(r);
+  if (!c.length) return "";
+  const names = c.slice(0, max).map((x) => x.org);
+  return `Carries ${names.join(", ")}${c.length > max ? ` and ${c.length - max} more` : ""}`;
+}
+
 // ---- tick several, then act on them all ----
 const picked = { home: new Set(), domains: new Set() }; // ticked domains, per table
 let shown = { home: [], domains: [] };                  // the domains each table is showing, for "select all"
@@ -336,8 +349,8 @@ function detailRow(x, who) {
       <table class="grid dt-stats"><tbody>${stats}</tbody></table>
       ${sites.length ? `<div class="dt-block"><h4>Sees you on ${sites.length} site${sites.length === 1 ? "" : "s"}</h4>
         <div class="dt-chips">${sites.slice(0, 40).map((u) => `<span class="site-chip">${esc(u)}</span>`).join("")}${sites.length > 40 ? `<span class="site-chip">and ${sites.length - 40} more</span>` : ""}</div></div>` : ""}
-      ${cookieNames.length ? `<div class="dt-block"><h4>Its cookies, by name</h4>
-        <div class="dt-chips">${cookieNames.slice(0, 24).map(([nm, n]) => `<span class="site-chip">${esc(nm)}${n > 1 ? ` <i>×${n}</i>` : ""}</span>`).join("")}${cookieNames.length > 24 ? `<span class="site-chip">and ${cookieNames.length - 24} more</span>` : ""}</div></div>` : ""}
+      ${cookieNames.length ? `<div class="dt-block"><h4>Its cookies, by name${cookieNames.some(([nm]) => isKnownCookie(x.domain, nm)) ? ` <span class="h-sub">outlined ones are known ${esc(who.name)} cookies</span>` : ""}</h4>
+        <div class="dt-chips">${cookieNames.slice(0, 24).map(([nm, n]) => `<span class="site-chip${isKnownCookie(x.domain, nm) ? " sig" : ""}"${isKnownCookie(x.domain, nm) ? ` title="a known ${esc(who.name)} cookie"` : ""}>${esc(nm)}${n > 1 ? ` <i>×${n}</i>` : ""}</span>`).join("")}${cookieNames.length > 24 ? `<span class="site-chip">and ${cookieNames.length - 24} more</span>` : ""}</div></div>` : ""}
       <div class="dt-acts">
         ${listed ? `<button class="act on-ok" data-act="unwhitelist" data-d="${esc(x.domain)}">✓ whitelisted</button>`
                  : `<button class="act" data-act="whitelist" data-d="${esc(x.domain)}" ${blocked ? "disabled" : ""}>Whitelist</button>`}
@@ -739,6 +752,7 @@ function exFiltered() {
     : exTier === "whitelisted" ? isWhitelisted(r.domain, state.rules)
     : exTier === "blocked" ? isBlocked(r.domain, state.rules)
     : exTier === "tracker" ? isFollower(r)
+    : exTier === "unknown" ? isFollower(r) && !lookup(r).known
     : r.tier === exTier;
   const who = (r) => { const w = lookup(r); return w.known ? w.name.toLowerCase() : ""; };
   return state.rows.filter((r) => inTier(r) && (!q || r.domain.toLowerCase().includes(q) || who(r).includes(q)));
@@ -764,7 +778,8 @@ function renderExplore() {
     <tr class="${picked.domains.has(r.domain) ? "picked" : ""}">
       <td class="pick-cell">${pickBox("domains", r.domain, r.domain)}</td>
       <td class="dom-cell"><span class="dom lnk" data-d="${esc(r.domain)}" title="open info page for ${esc(r.domain)}">${esc(r.domain)}</span>
-        ${who.known ? `<span class="dom-who">${esc(who.name)}, ${esc(who.cat.charAt(0).toLowerCase() + who.cat.slice(1))}</span>` : ""}</td>
+        ${who.known ? `<span class="dom-who">${esc(who.name)}, ${esc(who.cat.charAt(0).toLowerCase() + who.cat.slice(1))}</span>`
+          : carriedLine(r) ? `<span class="dom-who carries">${esc(carriedLine(r))}</span>` : ""}</td>
       <td><span class="chip ${r.tier === "tracker" ? "t3" : r.tier === "shared" ? "t2" : "t1"}">${r.tier}</span>
           ${r.adServing ? '<span class="chip ad">ad</span>' : ""}</td>
       <td class="num">${r.cookies}</td>
@@ -798,6 +813,21 @@ document.querySelectorAll("#ex-tier .seg").forEach((s) => {
     saveUI();
   });
 });
+// Copy what is shown as plain text: domain, who it is, where it was seen, cookie names.
+// Names only; a cookie's value is the secret part and is never copied.
+$("ex-copy").addEventListener("click", async () => {
+  const rows = exFiltered();
+  const lines = rows.slice(0, 800).map((r) => {
+    const who = lookup(r);
+    const names = [...new Set((r.list ?? []).map((c) => c.name))].sort().slice(0, 30);
+    return [r.domain, who.known ? who.name : "unknown", `${r.reach} sites`, `${r.cookies} cookies`, names.join(" ")].join("\t");
+  });
+  try {
+    await navigator.clipboard.writeText(["domain\twho\tseen inside\tcookies\tcookie names", ...lines].join("\n"));
+    toast(`Copied ${lines.length} domain${lines.length === 1 ? "" : "s"}. Cookie values were not included.`);
+  } catch { toast("Could not copy: the browser refused clipboard access.", true); }
+});
+
 $("ex-nuke").addEventListener("click", () => {
   const rows = exFiltered();
   const label = (exTier === "all" ? "all types" : exTier) + ($("ex-q").value ? `, matching "${$("ex-q").value}"` : "");
@@ -828,6 +858,12 @@ function openInfo(domain) {
     (isWhitelisted(r.domain, state.rules)
       ? `<span class="chip prot">whitelisted${trustedName(r.domain, state.rules) ? ": " + esc(trustedName(r.domain, state.rules)) : ""}</span>` : "");
   $("info-desc").textContent = info.desc;
+  const cs = carried(r);
+  $("info-carried").hidden = !cs.length;
+  $("info-carried").innerHTML = cs.length
+    ? `<h3>Trackers this site carries</h3><p class="dim">Set on this site's own domain, so they never show under the tracker's name.</p>
+       <table class="grid"><tbody>${cs.map((c) => `<tr><td>${esc(c.org)}</td><td class="dim">${c.names.map((n) => `<span class="site-chip sig" title="${esc(cookieSignature(n)?.what ?? "")}">${esc(n)}</span>`).join(" ")}</td></tr>`).join("")}</tbody></table>`
+    : "";
 
   const cells = [
     [r.cookies.toLocaleString(), "cookies"],
@@ -1513,6 +1549,10 @@ async function restoreUI() {
 }
 
 // ---- boot ----
+{
+  const z = dbSize();
+  $("db-size").textContent = `Built-in database: ${z.organizations} organizations, ${z.domains} domains, ${z.signatures} cookie signatures. Nothing is looked up online.`;
+}
 async function refresh() {
   const data = await loadEverything();
   state.rows = data.rows;

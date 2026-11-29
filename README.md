@@ -1,6 +1,6 @@
 # Cookie Commander
 
-**The best cookie management extension in the world — antivirus, but for your browser.**
+**See who's following you around the web, and stop them, without breaking the sites you use.**
 
 Right now, ad exchanges are auctioning your attention in real time, and everyone in the chain — the browser companies, the advertisers, the device makers, your ISP — is happy to let it happen. Cookie Commander is where it stops. See every cookie every company keeps on your machine, watch the trackers that ride along with you across the web, and shut them down: block, purge, protect, alarm. 100% local, zero network code — nothing you do here ever leaves your machine.
 
@@ -23,11 +23,11 @@ Chrome will warn that the extension can "read your browsing history" and "read a
 
 | Tab | What it does |
 |---|---|
-| **Overview** | Stat tiles, most-viewed (history × cookies), most-active (writes/24h), most-recent, widest-reach trackers |
-| **Explore** | Filter by trackers / **ad-serving** / shared / first-party. Every domain in a sortable, searchable table: cookies, reach, visits, last visit, writes, expiry. "Delete all shown" bulk-deletes the current filter |
-| **Visualize** | Force-directed tracker reach graph, treemap, expiry timeline, 14-day activity heatmap |
+| **Home** | Kept short on purpose: one ruled table of every company following you, by name. Each row has **one switch**. Turning it on asks "Block and delete" or "Just block" (keep its cookies, so unblocking puts things back). A row changes colour where it stands (red "Following you", green "Blocked") and never leaves the list, so it can always be switched back. Click a name to drop its details open: what the company is, twelve stats, the sites it sees you on, its cookies by name. Every column sorts. |
+| **Domains** | Every domain in a sortable, searchable table with who it is (Criteo · Retargeting) and a button for each thing you can do: **whitelist**, **block**, **delete cookies**, and ⋮ for the info page and auto-purge. Buttons show the current state and undo it ("✓ whitelisted", "✕ blocked"). Filter by trackers / ad-serving / shared / first-party / whitelisted / blocked; search by domain or company. "Delete all shown" bulk-deletes with protection. |
+| **Insights** | The detail that used to crowd the first page, behind a sub-menu: **activity** (stat tiles, most-viewed, most-active, most-recent, widest-reach trackers), then the force-directed reach graph, treemap, expiry timeline and 14-day activity heatmap. |
 | **Editor** | Full CRUD: inspect (values masked until clicked), edit any field, create, delete one or a whole domain |
-| **Rules** | Alarm mode (desktop notifications with Block/Delete buttons when new trackers appear), block list, auto-purge on startup, protected domains |
+| **Rules** | Five short sections. **Whitelist**: sites that are never blocked or deleted (add by name, one click from "sites you visit", or a whole company: Google and everything it owns, with or without its ad network). **Blocking**: one-click presets, block list, firewall chart, auto-purge. **Alerts**: desktop notifications with Block/Delete buttons when new trackers appear. **History**: deletion log. **Repair**: clear a provider's sign-in cookies. |
 
 ## Everything is clickable
 
@@ -39,7 +39,8 @@ The service worker watches cookie writes and notifies you (macOS notification wi
 
 ## Safety rails
 
-- Major US banks and brokerages (Chase, BofA, Fidelity, Schwab, Robinhood, PayPal, …) are **protected** out of the box: bulk operations skip them, single deletes demand a confirm. Edit the list in Rules.
+- Major US banks and brokerages (Chase, BofA, Fidelity, Schwab, Robinhood, PayPal, …) are on the **whitelist** out of the box: nothing blocks or bulk-deletes them, and single deletes demand a confirm. Edit it in Rules → Whitelist.
+- A whitelisted site or company cannot be blocked: block rules, auto-purge and the one-click presets all skip it, and adding it to the whitelist removes any rule that targeted it. `js/trusted.js` holds the company list; `js/authguard.js` is still the single gate in front of every deletion.
 - "Most active / most recent" build from live cookie-write tracking that starts at install (rolling 14-day window, capped storage).
 - "Purge on close" runs at next browser startup — MV3 can't detect browser close.
 
@@ -51,4 +52,7 @@ The service worker watches cookie writes and notifies you (macOS notification wi
 - `js/data.js` — cookies + history + activity joined into per-domain stats
 - `js/viz.js` — canvas visualizations
 - `js/editor.js` — CRUD + bulk delete with protected-domain guard
-- `js/app.js` — shell, overview, table, timeline, rules
+- `js/app.js` — shell, home, domains table, timeline, rules
+- `js/trusted.js` — the whitelist: single sites, and whole companies (Google and everything it owns)
+- `js/roster.js` — remembers every company the Home list has shown, so a row never vanishes after its cookies are deleted
+- `dev/preview.py`, `dev/mock.js` — open the dashboard as a plain page with made-up data (`python3 dev/preview.py`); not used by the extension

@@ -10,6 +10,8 @@
 //
 // Pure module: no chrome.* calls, so it runs under `node --test`.
 
+import { trustedOwner, COMPANIES } from "./trusted.js";
+
 // Hosts whose entire job is signing you in or running a logged-in app. Every
 // cookie on these is protected regardless of name, because chasing individual
 // names loses: Gmail alone sets GMAIL_LF and four __Host-GMAIL_SCH* variants
@@ -98,6 +100,13 @@ export function authProviders() {
 export function canDelete(cookie, rules = {}, opts = {}) {
   const host = bare(cookie.domain ?? "");
   const protectedList = rules.protected ?? [];
+
+  // A trusted company's cookies are off limits to everything except an explicit override.
+  const owner = trustedOwner(host, rules);
+  if (owner) {
+    if (opts.override) return { ok: true, reason: "trusted company, explicit override" };
+    return { ok: false, reason: `${host} belongs to ${COMPANIES[owner.company].name}, which you trust` };
+  }
 
   if (protectedList.some((r) => host === r || host.endsWith("." + r))) {
     if (opts.override) return { ok: true, reason: "protected domain, explicit override" };

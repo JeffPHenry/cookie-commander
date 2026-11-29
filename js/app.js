@@ -3,7 +3,9 @@
 import { loadEverything, saveRules, fmtAgo, fmtExpiry, isProtected, isBlocked, blockedChip, removeCookie, logDeletions } from "./data.js";
 import { lookup } from "./trackerdb.js";
 import { canDelete, authCookiesFor, authProviders } from "./authguard.js";
+import { COMPANIES, ownerOf, isTrusted, trustedName, setTrust, isWhitelisted, whitelistSite, whitelistSuggestions, cleanDomain, unwhitelistSite, unblockSite } from "./trusted.js";
 import { HAS, platform } from "./platform.js";
+import { remember, prune, rosterList, stableOrder } from "./roster.js";
 import { drawTreemap, drawGraph, drawHeatmap, drawKills, stopViz, setBlockContext } from "./viz.js";
 import { initEditor, renderEditor, initForm, bulkDeleteRows } from "./editor.js";
 
@@ -88,12 +90,14 @@ function renderOverview() {
   state.topTracker = top?.domain ?? null;
   const tiles = [
     { key: "total", n: total, k: "cookies stored", sub: r.length + " domains", flag: false },
-    { key: "trackers", n: trackers.length, k: "cross-site trackers", sub: trackers.reduce((a, x) => a + x.cookies, 0) + " cookies", flag: true },
-    { key: "expired", n: expired, k: "already expired", sub: "stored anyway", flag: false },
-    { key: "xsite", n: xsite, k: "sendable cross-site", sub: "SameSite=None", flag: true },
-    { key: "reach", n: top?.reach ?? 0, k: "widest reach", sub: top?.domain ?? "—", flag: true },
-    { key: "blocked", n: killTotal(), k: "cookies blocked", sub: "kill count, live", flag: killTotal() > 0 },
+    { key: "trackers", n: trackers.length, k: "trackers following you", sub: trackers.reduce((a, x) => a + x.cookies, 0) + " cookies", flag: true },
+    { key: "expired", n: expired, k: "expired, still stored", sub: "safe to delete", flag: false },
+    { key: "xsite", n: xsite, k: "sent to other sites", sub: "cookies any site can trigger", flag: true },
+    { key: "reach", n: top?.reach ?? 0, k: "sites the top tracker sees", sub: top?.domain ?? "—", flag: true },
+    { key: "blocked", n: killTotal(), k: "cookies blocked", sub: "killed on arrival", flag: killTotal() > 0 },
   ];
+  renderVerdict(trackers, top);
+  renderHome(trackers);
   $("ov-tiles").innerHTML = tiles.map((t) => `
     <div class="tile${t.flag ? " flag" : ""}" data-tile="${t.key}" role="button" tabindex="0" title="click to open">
       <button class="tile-menu" data-menu="${t.key}" title="actions" aria-label="actions for ${esc(t.k)}">⋮</button>
@@ -123,6 +127,252 @@ function renderOverview() {
       <span class="bar-track"><span class="bar" style="width:${(x.reach / maxReach) * 100}%"></span></span>
       <span class="val">${x.reach} sites · ${x.cookies} cookies</span>
     </li>`).join("") || '<p class="empty">No trackers found. Nice.</p>';
+}
+
+// The one-line answer at the top of the overview: how bad is it, and what to do.
+function renderVerdict(trackers, top) {
+  const box = $("ov-verdict");
+  if (!box) return;
+  const open = trackers.filter((x) => !isBlocked(x.domain, state.rules) && !isWhitelisted(x.domain, state.rules));
+  const blockedN = (state.rules.block ?? []).length;
+  const listed = (state.rules.protected ?? []).length + Object.keys(state.rules.trusted ?? {}).length;
+  const good = open.length === 0;
+  // Jeff, 2026-11-29: no headline block above the table. The counts and the two
+  // buttons live in the table's top row instead (see renderHome).
+  box.hidden = true;
+  box.innerHTML = "";
+  state.homeOpen = open.length;
+  state.homeListed = listed;
+}
+
+// Home stays short: three doors into the detailed pages, and the five worst trackers.
+function renderHome(trackers) {
+  const listed = state.rows.filter((x) => isWhitelisted(x.domain, state.rules)).length;
+  const named = (state.rules.protected ?? []).length + Object.keys(state.rules.trusted ?? {}).length;
+  const cards = [
+    { go: "trackers", n: trackers.length, k: trackers.length === 1 ? "tracker" : "trackers", sub: "Every domain, with a button for each action", cta: "" },
+    { go: "whitelist", n: named, k: "whitelisted", sub: named ? "Sites and companies that are never blocked" : "Protect the sites you rely on", cta: "" },
+    { go: "blocking", n: killTotal(), k: "cookies blocked", sub: "The block list, and what it has stopped", cta: "" },
+  ];
+  $("ov-cards").innerHTML = cards.map((c) => `
+    <button class="door" data-go="${c.go}"><b>${c.n.toLocaleString()} ${esc(c.k)}</b><span>${esc(c.sub)}</span></button>`).join("");
+
+  // Every tracker gets exactly one control: a switch, and a row never leaves the list.
+  // The roster remembers every company shown, so one that is blocked (its cookies are
+  // deleted) and then unblocked (its rule is gone) is still here to be switched again.
+  const noted = remember(state.roster, trackers);
+  const kept = prune(noted.roster, state.rows, state.rules);
+  state.roster = kept.roster;
+  if (noted.changed || kept.changed) chrome.storage.local.set({ roster: state.roster });
+  const info = (x) => {
+    const w = lookup(x);
+    const blocked = isBlocked(x.domain, state.rules);
+    return { name: (w.known ? w.name : x.domain).toLowerCase(), what: (w.known ? w.cat : "~").toLowerCase(),
+      status: blocked ? 2 : isWhitelisted(x.domain, state.rules) ? 1 : 0 };
+  };
+  const dir = homeSort.dir === "asc" ? 1 : -1;
+  const cmp = (a, b) => {
+    const A = info(a), B = info(b);
+    const v = homeSort.k === "name" ? A.name.localeCompare(B.name)
+      : homeSort.k === "what" ? A.what.localeCompare(B.what)
+      : homeSort.k === "status" ? A.status - B.status
+      : a.reach - b.reach;
+    return v * dir || b.reach - a.reach || a.domain.localeCompare(b.domain);
+  };
+  // Rows hold their place when a switch is flipped; only clicking a column re-sorts them.
+  const list = stableOrder(rosterList(state.rows, trackers, state.rules, state.roster), homeOrder, cmp).slice(0, 80);
+  homeOrder = list.map((x) => x.domain);
+  // Blocked or not has to be unmistakable, so every row says it five ways: the group it
+  // sits in, the dot on its left, the word beside the switch, the switch itself, and
+  // (when blocked) the dimmed, struck-through name.
+  const row = (x) => {
+    const who = lookup(x);
+    const blocked = isBlocked(x.domain, state.rules);
+    const allowed = !blocked && isWhitelisted(x.domain, state.rules);
+    const name = who.known ? who.name : x.domain;
+    const what = who.known ? who.cat : "Unknown company";
+    const reach = x.reach ? `${x.reach} site${x.reach === 1 ? "" : "s"}` : "none now";
+    // No cookies and no rule: it is not following you this minute, but nothing stops it.
+    const idle = x.cleared && !blocked && !allowed;
+    const isOpen = openRows.has(x.domain);
+    return `<tr class="rw ${blocked ? "blocked" : allowed ? "allowed" : "following"}${isOpen ? " open" : ""}" data-d="${esc(x.domain)}">
+      <td class="rw-co"><button class="rw-exp" aria-expanded="${isOpen}" aria-label="${isOpen ? "Hide" : "Show"} details for ${esc(name)}"><span class="rw-chev" aria-hidden="true"></span><span class="rw-dot" aria-hidden="true"></span><span class="rw-name">${esc(name)}</span></button></td>
+      <td class="rw-what">${esc(what)}</td>
+      <td class="rw-reach num">${reach}</td>
+      <td class="rw-state"><span class="state-tag">${blocked ? "Blocked" : allowed ? "Whitelisted" : idle ? "Not blocked" : "Following you"}</span></td>
+      <td class="rw-sw"><input type="checkbox" class="sw stop" data-d="${esc(x.domain)}" ${blocked ? "checked" : ""} ${allowed ? "disabled" : ""}
+        aria-label="${blocked ? `${esc(name)} is blocked. Switch off to allow it again` : allowed ? `${esc(name)} is on your whitelist` : `${esc(name)} is following you. Switch on to block it`}" /></td>
+    </tr>${isOpen ? detailRow(x, who) : ""}`;
+  };
+  const nBlocked = list.filter((x) => isBlocked(x.domain, state.rules)).length;
+  const nFollowing = list.filter((x) => !x.cleared && !isBlocked(x.domain, state.rules) && !isWhitelisted(x.domain, state.rules)).length;
+  $("ov-worst").innerHTML = list.length
+    ? `<table class="grid">
+        <thead>
+          <tr class="rs-head"><th colspan="5"><span class="tally following">${nFollowing} following you</span><span class="tally blocked">${nBlocked} blocked</span><span class="tally-acts">${state.homeOpen ? `<button class="btn accent sm" id="vd-block">Block ${state.homeOpen === 1 ? "it" : "all " + state.homeOpen}</button>` : ""}<button class="btn sm" id="vd-whitelist">${state.homeListed ? "Edit whitelist" : "Add sites to the whitelist"}</button></span></th></tr>
+          <tr class="sortable">${[["name", "Company", ""], ["what", "What it is", ""], ["reach", "Sees you on", "num"], ["status", "Status", ""], ["status", "Block", ""]]
+            .map(([k, label, cls], i) => `<th scope="col" class="${cls}" data-k="${k}" ${homeSort.k === k && (k !== "status" || i === homeSort.col) ? `data-dir="${homeSort.dir}" aria-sort="${homeSort.dir === "asc" ? "ascending" : "descending"}"` : ""} data-col="${i}" tabindex="0" aria-label="${label}, sortable">${label}</th>`).join("")}</tr>
+        </thead>
+        <tbody>${list.map(row).join("")}</tbody>
+      </table>`
+    : `<p class="empty">Nobody is following you that we can see. Browse for a while and check back.</p>`;
+  $("vd-block")?.addEventListener("click", blockAllTrackers);
+  $("vd-whitelist")?.addEventListener("click", () => { switchTab("rules"); showRulesSec("whitelist"); });
+}
+
+$("ov-cards").addEventListener("click", (e) => {
+  const c = e.target.closest(".door");
+  if (!c) return;
+  if (c.dataset.go === "trackers") gotoExplore("tracker", "reach");
+  else { switchTab("rules"); showRulesSec(c.dataset.go); }
+});
+// The one switch: on stops that company, off lets it back.
+// ---- a company's details, dropped open under its row ----
+const openRows = new Set(); // domains whose details are showing; survives re-renders
+let homeOrder = [];          // the order last shown, so rows hold their place when a switch is flipped
+let homeSort = { k: "reach", dir: "desc", col: 2 }; // which column the list was last sorted by
+
+function detailRow(x, who) {
+  const kills = state.blockStats[x.domain]?.n ?? 0;
+  const listed = isWhitelisted(x.domain, state.rules);
+  const blocked = isBlocked(x.domain, state.rules);
+  const stat = (n, k) => `<td><b>${esc(String(n))}</b><span>${esc(k)}</span></td>`;
+  const stats = x.cleared
+    ? `<tr>${stat(0, "cookies stored now")}${stat(kills.toLocaleString(), "cookies killed on arrival")}${stat(blocked ? "Yes" : "No", "blocked")}${stat("None", "left to delete")}</tr>`
+    : `<tr>${stat(x.cookies.toLocaleString(), "cookies stored")}${stat(x.reach, "sites it sees you on")}${stat(x.sameSiteNone, "sent to other sites")}${stat(x.expired, "expired, still stored")}</tr>
+       <tr>${stat(x.visits ? x.visits.toLocaleString() : "Never", "times you visited it")}${stat(fmtAgo(x.lastVisit), "your last visit")}${stat(x.writes24h || 0, "cookies set in 24 hours")}${stat(fmtAgo(x.lastWrite), "last cookie set")}</tr>
+       <tr>${stat(fmtExpiry(x.maxExpiry), "its cookies last until")}${stat(x.session, "end when you quit")}${stat(x.httpOnly, "hidden from page scripts")}${stat(kills.toLocaleString(), "killed on arrival")}</tr>`;
+  const sites = (x.reachSites ?? []).map((u) => u.replace(/^https?:\/\//, ""));
+  const names = new Map();
+  for (const c of x.list ?? []) names.set(c.name, (names.get(c.name) ?? 0) + 1);
+  const cookieNames = [...names].sort((a, b) => b[1] - a[1]);
+  return `<tr class="rw-detail"><td colspan="5">
+    <div class="dt">
+      <p class="dt-desc">${esc(who.desc ?? "")}</p>
+      <p class="dt-host">Domain <span class="dom">${esc(x.domain)}</span></p>
+      <table class="grid dt-stats"><tbody>${stats}</tbody></table>
+      ${sites.length ? `<div class="dt-block"><h4>Sees you on ${sites.length} site${sites.length === 1 ? "" : "s"}</h4>
+        <div class="dt-chips">${sites.slice(0, 40).map((u) => `<span class="site-chip">${esc(u)}</span>`).join("")}${sites.length > 40 ? `<span class="site-chip">and ${sites.length - 40} more</span>` : ""}</div></div>` : ""}
+      ${cookieNames.length ? `<div class="dt-block"><h4>Its cookies, by name</h4>
+        <div class="dt-chips">${cookieNames.slice(0, 24).map(([nm, n]) => `<span class="site-chip">${esc(nm)}${n > 1 ? ` <i>×${n}</i>` : ""}</span>`).join("")}${cookieNames.length > 24 ? `<span class="site-chip">and ${cookieNames.length - 24} more</span>` : ""}</div></div>` : ""}
+      <div class="dt-acts">
+        ${listed ? `<button class="act on-ok" data-act="unwhitelist" data-d="${esc(x.domain)}">✓ whitelisted</button>`
+                 : `<button class="act" data-act="whitelist" data-d="${esc(x.domain)}" ${blocked ? "disabled" : ""}>Whitelist</button>`}
+        <button class="act" data-act="delete" data-d="${esc(x.domain)}" ${x.cookies ? "" : "disabled"}>Delete its cookies</button>
+        ${x.cleared ? "" : `<button class="act" data-full="${esc(x.domain)}">Every cookie, one by one</button>`}
+        <button class="act dt-close" data-close="${esc(x.domain)}">Hide details</button>
+      </div>
+    </div>
+  </td></tr>`;
+}
+
+// Click a row to open or close its details. The switch is the only thing that blocks.
+function sortHome(th) {
+  const k = th.dataset.k;
+  const col = Number(th.dataset.col);
+  const same = homeSort.k === k && homeSort.col === col;
+  // first click: biggest reach first, A to Z for words, blocked first for status
+  homeSort = { k, col, dir: same ? (homeSort.dir === "asc" ? "desc" : "asc") : (k === "reach" || k === "status" ? "desc" : "asc") };
+  homeOrder = []; // a deliberate re-sort is the one time rows are allowed to move
+  renderOverview();
+  document.querySelector(`#ov-worst th[data-col="${col}"]`)?.focus();
+}
+$("ov-worst").addEventListener("keydown", (e) => {
+  const th = e.target.closest("tr.sortable th");
+  if (th && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); sortHome(th); }
+});
+
+$("ov-worst").addEventListener("click", (e) => {
+  if (e.target.closest("input")) return;
+  const th = e.target.closest("tr.sortable th");
+  if (th) { sortHome(th); return; }
+  const full = e.target.closest("[data-full]");
+  if (full) { openInfo(full.dataset.full); return; }
+  const close = e.target.closest("[data-close]");
+  if (close) { openRows.delete(close.dataset.close); renderOverview(); return; }
+  if (e.target.closest(".act")) { onRowAction(e); return; }
+  if (e.target.closest(".rw-detail")) return;
+  const tr = e.target.closest("tr.rw");
+  if (!tr) return;
+  const d = tr.dataset.d;
+  if (openRows.has(d)) openRows.delete(d); else openRows.add(d);
+  renderOverview();
+  document.querySelector(`#ov-worst tr.rw[data-d="${CSS.escape(d)}"] .rw-exp`)?.focus();
+});
+$("ov-worst").addEventListener("change", async (e) => {
+  const sw = e.target.closest("input.stop");
+  if (!sw) return;
+  const d = sw.dataset.d;
+  if (sw.checked) {
+    if (!(await blockWithChoice(d))) sw.checked = false; // cancelled: the switch goes back
+    return;
+  }
+  const r = unblockSite(state.rules, d);
+  if (!r.removed.length) return;
+  state.rules = r.rules;
+  await saveRules(state.rules);
+  renderRules();
+  toast(`${d} is no longer blocked. It can follow you again.`);
+  refresh();
+});
+
+// ---- the buttons every domain gets, wherever it is listed ----
+// `only` narrows the set (Home shows just Block); the default is everything.
+function rowActions(r, only) {
+  const d = esc(r.domain);
+  const listed = isWhitelisted(r.domain, state.rules);
+  const blocked = isBlocked(r.domain, state.rules);
+  const want = (k) => !only || only.includes(k);
+  const b = [];
+  if (want("whitelist")) b.push(listed
+    ? `<button class="act on-ok" data-act="unwhitelist" data-d="${d}" title="whitelisted: click to remove">✓ whitelisted</button>`
+    : `<button class="act ok" data-act="whitelist" data-d="${d}" title="never block or delete this site">whitelist</button>`);
+  if (want("block")) b.push(blocked
+    ? `<button class="act on-bad" data-act="unblock" data-d="${d}" title="blocked: click to unblock">✓ blocked</button>`
+    : `<button class="act bad" data-act="block" data-d="${d}" title="delete its cookies and kill new ones" ${listed ? "disabled" : ""}>block</button>`);
+  if (want("delete")) b.push(`<button class="act" data-act="delete" data-d="${d}" title="delete the cookies it has now" ${r.cookies ? "" : "disabled"}>delete cookies</button>`);
+  if (want("more")) b.push(`<button class="row-menu" data-d="${d}" title="more: info page, auto-purge" aria-label="more actions for ${d}">⋮</button>`);
+  return `<span class="acts">${b.join("")}</span>`;
+}
+
+async function onRowAction(e) {
+  const link = e.target.closest(".lnk");
+  if (link && !e.target.closest(".act")) { openInfo(link.dataset.d); return; }
+  const btn = e.target.closest(".act");
+  if (!btn || btn.disabled) return;
+  e.stopPropagation();
+  const d = btn.dataset.d;
+  const act = btn.dataset.act;
+  if (act === "whitelist") { await addToWhitelist(d); return; }
+  if (act === "block") { await blockWithChoice(d); return; }
+  if (act === "delete") {
+    const row = state.rows.find((x) => x.domain === d);
+    if (row) bulkDeleteRows([row], d);
+    return;
+  }
+  if (act === "unwhitelist") {
+    const r = unwhitelistSite(state.rules, d);
+    if (r.via === "company") {
+      toast(`${d} is whitelisted through ${trustedName(d, state.rules)}. Switch that off under Rules → Whitelist.`, true);
+      return;
+    }
+    if (r.via === "none") return;
+    state.rules = r.rules;
+    await saveRules(state.rules);
+    renderRules();
+    toast(`${r.removed.join(", ")} taken off the whitelist.`);
+    refresh();
+    return;
+  }
+  if (act === "unblock") {
+    const r = unblockSite(state.rules, d);
+    if (!r.removed.length) return;
+    state.rules = r.rules;
+    await saveRules(state.rules);
+    renderRules();
+    toast(`${r.removed.join(", ")} unblocked. Its cookies are allowed again.`);
+    refresh();
+  }
 }
 
 function ranked(id, rows, valFn, emptyMsg = "—") {
@@ -170,20 +420,20 @@ function tileMenuItems(key) {
   const trackers = () => state.rows.filter((x) => x.tier === "tracker");
   switch (key) {
     case "total": return [
-      ["Open in Explore", () => gotoExplore("all", "cookies")],
+      ["Open in Domains", () => gotoExplore("all", "cookies")],
       ["Open Editor", () => switchTab("editor")],
     ];
     case "trackers": return [
-      ["View trackers in Explore", () => gotoExplore("tracker", "reach")],
+      ["View trackers in Domains", () => gotoExplore("tracker", "reach")],
       ["Block ALL trackers", blockAllTrackers],
       ["Delete all tracker cookies", () => bulkDeleteRows(trackers(), "all trackers")],
     ];
     case "expired": return [
       ["Delete expired cookies now", deleteExpired],
-      ["View in Explore", () => gotoExplore("all", "expired")],
+      ["View in Domains", () => gotoExplore("all", "expired")],
     ];
     case "xsite": return [
-      ["View trackers in Explore", () => gotoExplore("tracker", "cookies")],
+      ["View trackers in Domains", () => gotoExplore("tracker", "cookies")],
       ["Block ALL trackers", blockAllTrackers],
     ];
     case "blocked": return [
@@ -233,19 +483,45 @@ function domainMenuItems(d) {
     return [
       [state.rules.block.includes(d) ? "✓ Blocked already" : "Block domain", () => blockDomain(d)],
       ["Auto-purge on startup", () => addRule("autoPurge", d)],
-      [isProtected(d, state.rules) ? "✓ Protected already" : "Protect domain", () => addRule("protected", d)],
+      [isWhitelisted(d, state.rules) ? "✓ Whitelisted" : "Whitelist this site", () => addToWhitelist(d)],
     ];
   }
   return [
     ["Full info page", () => openInfo(d)],
     [state.rules.block.includes(d) ? "✓ Blocked already" : "Block domain", () => blockDomain(d)],
     ["Auto-purge on startup", () => addRule("autoPurge", d)],
-    [isProtected(d, state.rules) ? "✓ Protected already" : "Protect domain", () => addRule("protected", d)],
+    [isWhitelisted(d, state.rules) ? "✓ Whitelisted" : "Whitelist this site", () => addToWhitelist(d)],
     ["Delete all its cookies", () => bulkDeleteRows([row], d)],
   ];
 }
 
+// Why a rule can't target this site, or "" when it can.
+function whitelistBar(d) {
+  const co = trustedName(d, state.rules);
+  if (co) return `${d} belongs to ${co}, which is whitelisted. Turn that off under Rules → Whitelist first.`;
+  if (isWhitelisted(d, state.rules)) return `${d} is on your whitelist. Remove it under Rules → Whitelist first.`;
+  return "";
+}
+
+// The one way a site gets whitelisted, from any screen.
+async function addToWhitelist(input) {
+  const d = cleanDomain(input).replace(/^www\./, "");
+  if (!d.includes(".")) { toast("Enter a site like chase.com", true); return false; }
+  if (isWhitelisted(d, state.rules)) { toast(`${d} is already whitelisted`); return false; }
+  const { rules, removed } = whitelistSite(state.rules, d);
+  state.rules = rules;
+  await saveRules(state.rules);
+  renderRules();
+  toast(`${d} whitelisted. Its cookies are never blocked or deleted.` +
+    (removed.length ? ` Removed ${removed.length} rule${removed.length === 1 ? "" : "s"} that targeted it.` : ""));
+  refresh();
+  return true;
+}
+
 async function addRule(key, d) {
+  if (key === "protected") return addToWhitelist(d);
+  const bar = whitelistBar(d);
+  if (bar) { toast(bar, true); return; }
   if (!state.rules[key].includes(d)) {
     state.rules[key].push(d);
     await saveRules(state.rules);
@@ -307,15 +583,66 @@ function purgeNote({ removed, spared }) {
   return s;
 }
 
-async function blockDomain(d) {
+// opts.purge false = "just block": new cookies are killed, the ones it has are kept,
+// so unblocking puts things back as they were.
+async function blockDomain(d, opts = {}) {
+  const purge = opts.purge ?? true;
+  const bar = whitelistBar(d);
+  if (bar) { toast(bar, true); return; }
   if (!state.rules.block.includes(d)) {
     state.rules.block.push(d);
     await saveRules(state.rules);
   }
-  const res = await purgeForRules([d]);
-  renderRules();
-  toast(`${d} blocked${purgeNote(res)}. Future cookies die on arrival.`);
+  if (purge) {
+    const res = await purgeForRules([d]);
+    renderRules();
+    toast(`${d} blocked${purgeNote(res)}. Future cookies die on arrival.`);
+  } else {
+    const kept = state.rows.filter((r) => r.domain === d || r.domain.endsWith("." + d)).reduce((n, r) => n + r.cookies, 0);
+    renderRules();
+    toast(`${d} blocked. Its ${kept.toLocaleString()} cookie${kept === 1 ? " was" : "s were"} kept; new ones die on arrival.`);
+  }
   refresh();
+}
+
+// Ask how to block: delete what it has, or keep it in case of a change of mind.
+// Resolves "delete", "keep" or null (cancelled). A company with nothing stored is not asked.
+function askBlock(d) {
+  const rows = state.rows.filter((r) => r.domain === d || r.domain.endsWith("." + d));
+  const n = rows.reduce((a, r) => a + r.cookies, 0);
+  if (!n) return Promise.resolve("delete");
+  const row = state.rows.find((r) => r.domain === d);
+  const who = row ? lookup(row) : { known: false };
+  const name = who.known ? who.name : d;
+  const cookies = `${n.toLocaleString()} cookie${n === 1 ? "" : "s"}`;
+  const dlg = $("block-dialog");
+  $("bk-title").textContent = `Block ${name}?`;
+  $("bk-sub").textContent = `It has ${cookies} in this browser. What should happen to ${n === 1 ? "it" : "them"}?`;
+  $("bk-delete").textContent = `Delete the ${cookies} it has and block new ones. It forgets you straight away. Deleted cookies can't be brought back.`;
+  $("bk-keep").textContent = `Block new cookies but keep the ${cookies} it has. Unblocking later puts things back as they were. Until then it can still recognise you by the ones it has.`;
+  return new Promise((resolve) => {
+    let choice = null;
+    const pick = (e) => {
+      const b = e.target.closest("[data-choice]");
+      if (!b) return;
+      choice = b.dataset.choice === "cancel" ? null : b.dataset.choice;
+      dlg.close();
+    };
+    const done = () => { dlg.removeEventListener("click", pick); dlg.removeEventListener("close", done); resolve(choice); };
+    dlg.addEventListener("click", pick);
+    dlg.addEventListener("close", done); // also fires on Escape, with choice still null
+    dlg.showModal();
+  });
+}
+
+// Every place a person blocks one company goes through the question.
+async function blockWithChoice(d) {
+  const bar = whitelistBar(d);
+  if (bar) { toast(bar, true); return false; }
+  const choice = await askBlock(d);
+  if (!choice) return false;
+  await blockDomain(d, { purge: choice === "delete" });
+  return true;
 }
 
 // ---- explore table ----
@@ -323,9 +650,13 @@ let exSort = { k: "cookies", dir: "desc" }, exTier = "all";
 
 function exFiltered() {
   const q = $("ex-q").value.trim().toLowerCase();
-  return state.rows.filter((r) =>
-    (exTier === "all" || (exTier === "ad" ? r.adServing : r.tier === exTier)) &&
-    (!q || r.domain.toLowerCase().includes(q)));
+  const inTier = (r) => exTier === "all" ? true
+    : exTier === "ad" ? r.adServing
+    : exTier === "whitelisted" ? isWhitelisted(r.domain, state.rules)
+    : exTier === "blocked" ? isBlocked(r.domain, state.rules)
+    : r.tier === exTier;
+  const who = (r) => { const w = lookup(r); return w.known ? w.name.toLowerCase() : ""; };
+  return state.rows.filter((r) => inTier(r) && (!q || r.domain.toLowerCase().includes(q) || who(r).includes(q)));
 }
 
 function renderExplore() {
@@ -338,24 +669,22 @@ function renderExplore() {
     return exSort.dir === "asc" ? v : -v;
   });
   $("ex-count").textContent = rows.length + " / " + state.rows.length;
-  $("ex-rows").innerHTML = rows.slice(0, 800).map((r) => `
+  $("ex-rows").innerHTML = rows.slice(0, 800).map((r) => {
+    const who = lookup(r);
+    return `
     <tr>
-      <td class="dom lnk" data-d="${esc(r.domain)}" title="open info page for ${esc(r.domain)}">${esc(r.domain)}</td>
+      <td class="dom-cell"><span class="dom lnk" data-d="${esc(r.domain)}" title="open info page for ${esc(r.domain)}">${esc(r.domain)}</span>
+        ${who.known ? `<span class="dom-who">${esc(who.name)}, ${esc(who.cat.charAt(0).toLowerCase() + who.cat.slice(1))}</span>` : ""}</td>
       <td><span class="chip ${r.tier === "tracker" ? "t3" : r.tier === "shared" ? "t2" : "t1"}">${r.tier}</span>
-          ${r.adServing ? '<span class="chip ad">ad</span>' : ""}
-          ${blockedChip(r.domain, state.rules, state.blockStats)}
-          ${isProtected(r.domain, state.rules) ? '<span class="chip prot">prot</span>' : ""}
-          <button class="info-btn" data-d="${esc(r.domain)}" title="what is ${esc(r.domain)}?">i</button></td>
+          ${r.adServing ? '<span class="chip ad">ad</span>' : ""}</td>
       <td class="num">${r.cookies}</td>
       <td class="num">${r.reach}</td>
       <td class="num">${r.visits ? r.visits.toLocaleString() : "—"}</td>
       <td class="num">${fmtAgo(r.lastVisit)}</td>
-      <td class="num">${r.writes24h || "—"}</td>
-      <td class="num">${fmtAgo(r.lastWrite)}</td>
-      <td class="num">${r.expired}</td>
-      <td class="num">${fmtExpiry(r.maxExpiry)}</td>
-      <td class="num"><button class="row-menu" data-d="${esc(r.domain)}" title="actions" aria-label="actions for ${esc(r.domain)}">⋮</button></td>
-    </tr>`).join("");
+      <td class="num">${r.expired || "—"}</td>
+      <td class="acts-cell">${rowActions(r)}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="8" class="empty">Nothing matches. Try another filter or clear the search.</td></tr>`;
 }
 
 document.querySelectorAll("#ex-table thead th").forEach((th) => {
@@ -389,10 +718,9 @@ $("ex-nuke").addEventListener("click", () => {
 let infoRow = null;
 
 $("ex-rows").addEventListener("click", (e) => {
-  const btn = e.target.closest(".info-btn");
-  if (btn) { openInfo(btn.dataset.d); return; }
   const rm = e.target.closest(".row-menu");
-  if (rm) { e.stopPropagation(); openMenu(domainMenuItems(rm.dataset.d), rm); }
+  if (rm) { e.stopPropagation(); openMenu(domainMenuItems(rm.dataset.d), rm); return; }
+  onRowAction(e);
 });
 
 function openInfo(domain) {
@@ -407,7 +735,8 @@ function openInfo(domain) {
   $("info-flags").innerHTML =
     (r.adServing ? '<span class="chip ad">ad</span>' : "") +
     blockedChip(r.domain, state.rules, state.blockStats) +
-    (isProtected(r.domain, state.rules) ? '<span class="chip prot">protected</span>' : "");
+    (isWhitelisted(r.domain, state.rules)
+      ? `<span class="chip prot">whitelisted${trustedName(r.domain, state.rules) ? ": " + esc(trustedName(r.domain, state.rules)) : ""}</span>` : "");
   $("info-desc").textContent = info.desc;
 
   const cells = [
@@ -432,8 +761,11 @@ function openInfo(domain) {
   renderInfoCookies(r);
   $("info-search").href = "https://duckduckgo.com/?q=" + encodeURIComponent(`"${r.domain}" tracker what is`);
   const blocked = state.rules.block.includes(r.domain);
+  const listed = isWhitelisted(r.domain, state.rules);
+  $("info-whitelist").textContent = listed ? "✓ whitelisted" : "whitelist";
+  $("info-whitelist").disabled = listed;
   $("info-block").textContent = blocked ? "✓ blocked" : "block domain";
-  $("info-block").disabled = blocked;
+  $("info-block").disabled = blocked || listed;
   $("info-dialog").showModal();
 }
 
@@ -476,9 +808,19 @@ function renderInfoCookies(r) {
 }
 
 $("info-close").addEventListener("click", () => $("info-dialog").close());
+$("info-whitelist").addEventListener("click", async () => {
+  if (!infoRow) return;
+  if (await addToWhitelist(infoRow.domain)) {
+    $("info-whitelist").textContent = "✓ whitelisted";
+    $("info-whitelist").disabled = true;
+    $("info-block").disabled = true;
+  }
+});
 $("info-block").addEventListener("click", async () => {
   if (!infoRow || state.rules.block.includes(infoRow.domain)) return;
   const d = infoRow.domain;
+  const bar = whitelistBar(d);
+  if (bar) { toast(bar, true); return; }
   state.rules.block.push(d);
   await saveRules(state.rules);
   const res = await purgeForRules([d]);
@@ -495,7 +837,7 @@ $("info-delete").addEventListener("click", () => {
 });
 
 // ---- visualize ----
-let vzMode = "graph";
+let vzMode = "activity";
 const VZ_NOTES = {
   graph: "Rose nodes are trackers; violet dots are sites you actually visited. Click a tracker for its info page, right-click for actions.",
   treemap: "Rectangle size = cookie count. Hatched + ✕ means blocked. Click a box for its info page, right-click for actions.",
@@ -513,6 +855,10 @@ document.querySelectorAll("#vz-pick .seg").forEach((s) => {
 });
 
 function renderViz() {
+  const activity = vzMode === "activity";
+  $("vz-activity").hidden = !activity;
+  $("vz-stage").hidden = activity;
+  if (activity) { $("vz-note").textContent = "Every number is a door: click a tile or a name to open it."; stopViz(); return; }
   $("vz-note").textContent = VZ_NOTES[vzMode];
   const canvas = $("vz-canvas");
   const tl = $("vz-timeline");
@@ -532,7 +878,7 @@ let resizeTimer;
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    if (!$("panel-visualize").hidden && vzMode !== "timeline") renderViz();
+    if (!$("panel-visualize").hidden && vzMode !== "timeline" && vzMode !== "activity") renderViz();
   }, 200);
 });
 
@@ -664,8 +1010,129 @@ function sparkline(stat) {
     `</span>`;
 }
 
-// ---- rules ----
+// ---- trusted companies ----
+// One switch per company. On: nothing here blocks, purges or bulk-deletes that
+// company's cookies. The second switch decides whether its ad network is included.
+function renderTrusted() {
+  const box = $("trusted-list");
+  if (!box) return;
+  box.innerHTML = Object.entries(COMPANIES).map(([key, c]) => {
+    const level = (state.rules.trusted ?? {})[key] ?? null;
+    const on = level !== null;
+    const mine = state.rows.filter((r) => isTrusted(r.domain, state.rules));
+    const count = on ? mine.reduce((n, r) => n + r.cookies, 0) : 0;
+    return `<div class="tr-co" data-co="${esc(key)}">
+      <label class="tr-row">
+        <span class="tr-text"><b>Trust ${esc(c.name)}</b><span class="dim">${esc(c.blurb)}</span></span>
+        <input type="checkbox" class="sw" data-act="trust" ${on ? "checked" : ""} aria-label="Trust ${esc(c.name)}" />
+      </label>
+      <label class="tr-row sub${on ? "" : " off"}">
+        <span class="tr-text"><b>Including its ad network</b><span class="dim">${esc(c.adsBlurb)}</span></span>
+        <input type="checkbox" class="sw" data-act="ads" ${level === "all" ? "checked" : ""} ${on ? "" : "disabled"} aria-label="Include ${esc(c.name)}'s ad network" />
+      </label>
+      <p class="tr-note dim">${on
+        ? `${mine.length} ${esc(c.name)} domain${mine.length === 1 ? "" : "s"} and ${count.toLocaleString()} cookie${count === 1 ? "" : "s"} are left alone. Everything else follows your blocking rules.`
+        : `Off: ${esc(c.name)} is treated like any other site. Its sign-in cookies are still never deleted.`}</p>
+      ${companyDomains(key, level)}
+    </div>`;
+  }).join("");
+}
+
+// The domains in this browser that belong to a company, and what the switches do to each.
+function companyDomains(key, level) {
+  const c = COMPANIES[key];
+  const theirs = state.rows.filter((r) => ownerOf(r.domain)?.company === key)
+    .sort((a, b) => b.cookies - a.cookies);
+  if (!theirs.length) return `<p class="tr-note dim">No ${esc(c.name)} cookies in this browser right now.</p>`;
+  const rows = theirs.map((r) => {
+    const part = ownerOf(r.domain).part;
+    const covered = level === "all" || (level === "services" && part === "services");
+    const blocked = !covered && isBlocked(r.domain, state.rules);
+    const state_ = covered ? "Left alone" : blocked ? "Blocked" : level === null ? "Treated like any site" : "Can be blocked";
+    const cls = covered ? "ok" : blocked ? "blk" : "open";
+    const who = lookup(r);
+    return `<tr>
+      <td><span class="dom lnk" data-d="${esc(r.domain)}" title="open info page">${esc(r.domain)}</span></td>
+      <td class="dim">${esc(part === "ads" ? `Ad network${who.known ? ": " + who.cat.toLowerCase() : ""}` : who.known ? who.cat : "Service")}</td>
+      <td class="num">${r.cookies.toLocaleString()}</td>
+      <td class="tr-state ${cls}">${state_}</td>
+    </tr>`;
+  }).join("");
+  return `<table class="grid tr-domains">
+    <thead><tr><th scope="col">${esc(c.name)} domain in this browser</th><th scope="col">What it is</th><th scope="col" class="num">Cookies</th><th scope="col">With these switches</th></tr></thead>
+    <tbody>${rows}</tbody></table>`;
+}
+
+$("trusted-list")?.addEventListener("click", (e) => {
+  const link = e.target.closest(".tr-domains .lnk");
+  if (link) { e.preventDefault(); openInfo(link.dataset.d); }
+});
+
+$("trusted-list")?.addEventListener("change", async (e) => {
+  const input = e.target.closest("input[data-act]");
+  if (!input) return;
+  const key = input.closest(".tr-co").dataset.co;
+  const box = input.closest(".tr-co");
+  const trustOn = box.querySelector('[data-act="trust"]').checked;
+  const adsOn = box.querySelector('[data-act="ads"]').checked;
+  // Turning trust on starts with everything, as asked for; the ads switch narrows it.
+  const level = !trustOn ? null : input.dataset.act === "trust" ? "all" : adsOn ? "all" : "services";
+  const { rules, removed } = setTrust(state.rules, key, level);
+  state.rules = rules;
+  await saveRules(state.rules);
+  renderRules();
+  const name = COMPANIES[key].name;
+  const dropped = removed.length ? ` Removed ${removed.length} rule${removed.length === 1 ? "" : "s"} that targeted it.` : "";
+  toast(level === null ? `${name} is no longer trusted.`
+    : level === "all" ? `${name} is trusted, ad network included.${dropped}`
+    : `${name}'s services are trusted. Its ad network can be blocked.${dropped}`);
+  refresh();
+});
+
+// ---- whitelist: quick adds from the sites you actually visit ----
+function renderWhitelist() {
+  const box = $("wl-suggest");
+  if (!box) return;
+  const sites = whitelistSuggestions(state.rows, state.rules);
+  box.innerHTML = sites.length
+    ? `<span class="dim">Sites you visit:</span>` +
+      sites.map((d) => `<button class="wl-chip" data-d="${esc(d)}" title="whitelist ${esc(d)}">+ ${esc(d)}</button>`).join("") +
+      (sites.length > 1 ? `<button class="wl-chip all" data-all="1">+ all ${sites.length}</button>` : "")
+    : "";
+  const n = (state.rules.protected ?? []).length;
+  $("wl-count").textContent = n ? `${n} site${n === 1 ? "" : "s"}` : "none yet";
+}
+
+$("wl-suggest")?.addEventListener("click", async (e) => {
+  const b = e.target.closest(".wl-chip");
+  if (!b) return;
+  if (!b.dataset.all) { await addToWhitelist(b.dataset.d); return; }
+  const sites = whitelistSuggestions(state.rows, state.rules);
+  let rules = state.rules, dropped = 0;
+  for (const d of sites) { const r = whitelistSite(rules, d); rules = r.rules; dropped += r.removed.length; }
+  state.rules = rules;
+  await saveRules(state.rules);
+  renderRules();
+  toast(`${sites.length} sites whitelisted.` + (dropped ? ` Removed ${dropped} rule${dropped === 1 ? "" : "s"} that targeted them.` : ""));
+  refresh();
+});
+
+// ---- rules: one short section at a time ----
+let rulesSec = "whitelist";
+function showRulesSec(sec) {
+  rulesSec = sec;
+  document.querySelectorAll("#rl-nav .seg").forEach((b) => b.classList.toggle("on", b.dataset.sec === sec));
+  document.querySelectorAll(".rl-sec").forEach((el) => { el.hidden = el.dataset.sec !== sec; });
+  if (sec === "blocking") renderFirewall(); // the chart can only size itself once it is on screen
+}
+$("rl-nav")?.addEventListener("click", (e) => {
+  const b = e.target.closest(".seg");
+  if (b) showRulesSec(b.dataset.sec);
+});
+
 function renderRules() {
+  renderTrusted();
+  renderWhitelist();
   $("block-total").textContent = killTotal() ? killTotal().toLocaleString() + " cookies killed on arrival" : "";
   renderFirewall();
   document.querySelectorAll(".rule-card").forEach((card) => {
@@ -709,8 +1176,14 @@ document.querySelectorAll(".rule-add").forEach((form) => {
     e.preventDefault();
     const key = form.closest(".rule-card").dataset.rule;
     const input = form.querySelector("input");
-    const d = input.value.trim().toLowerCase().replace(/^\./, "").replace(/^https?:\/\//, "").split("/")[0];
-    if (!d || !d.includes(".")) { toast("Enter a domain like example.com", true); return; }
+    if (key === "protected") {
+      if (await addToWhitelist(input.value)) input.value = "";
+      return;
+    }
+    const d = cleanDomain(input.value);
+    if (!d) { toast("Enter a domain like example.com", true); return; }
+    const bar = whitelistBar(d);
+    if (bar) { toast(bar, true); return; }
     if (!state.rules[key].includes(d)) state.rules[key].push(d);
     await saveRules(state.rules);
     input.value = "";
@@ -728,7 +1201,7 @@ document.querySelectorAll(".rule-add").forEach((form) => {
 
 async function blockAllTrackers() {
   const trackers = state.rows.filter((r) => r.tier === "tracker").map((r) => r.domain);
-  const fresh = trackers.filter((d) => !state.rules.block.includes(d));
+  const fresh = trackers.filter((d) => !state.rules.block.includes(d) && !isWhitelisted(d, state.rules));
   if (!fresh.length) { toast("All current trackers already blocked"); return; }
   // Domains you log into reach a lot of sites too, so this preset used to sweep
   // them up — blocking google.com here is what wedges Google sign-in.
@@ -792,7 +1265,7 @@ initRepair();
 
 async function blockAllAdServing() {
   const ads = state.rows.filter((r) => r.adServing).map((r) => r.domain);
-  const fresh = ads.filter((d) => !state.rules.block.includes(d));
+  const fresh = ads.filter((d) => !state.rules.block.includes(d) && !isWhitelisted(d, state.rules));
   if (!fresh.length) { toast("All current ad-serving domains already blocked"); return; }
   if (!confirm(`Block ${fresh.length} known ad-serving domains? Nothing you log into is on this list.\n\n${fresh.slice(0, 12).join(", ")}${fresh.length > 12 ? "…" : ""}`)) return;
   state.rules.block.push(...fresh);
@@ -956,6 +1429,7 @@ async function refresh() {
   state.cookies = data.cookies;
   state.activity = data.activity;
   state.rules = data.rules;
+  if (!state.roster) state.roster = (await chrome.storage.local.get("roster")).roster ?? {};
   await loadAlerts();
   renderOverview();
   renderExplore();

@@ -12,20 +12,73 @@
   <header class="top">
     <div class="brand">
       <span class="brand-mark"></span>
-      <h1>Cookie <em>Commander</em></h1>
+      <h1>Cookie Commander<span class="brand-for">See who's following you around the web, and stop them, without breaking the sites you use.</span></h1>
     </div>
     <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="overview" role="tab" aria-selected="true">Overview</button>
-      <button class="tab" data-tab="explore" role="tab" aria-selected="false">Explore</button>
-      <button class="tab" data-tab="visualize" role="tab" aria-selected="false">Visualize</button>
+      <button class="tab active" data-tab="overview" role="tab" aria-selected="true">Home</button>
+      <button class="tab" data-tab="explore" role="tab" aria-selected="false">Domains</button>
+      <button class="tab" data-tab="visualize" role="tab" aria-selected="false">Insights</button>
       <button class="tab" data-tab="editor" role="tab" aria-selected="false">Editor</button>
       <button class="tab" data-tab="rules" role="tab" aria-selected="false">Rules</button>
     </nav>
-    <button class="btn ghost" id="refresh">↻ refresh</button>
+    <button class="btn ghost" id="refresh">Refresh</button>
   </header>
 
   <!-- OVERVIEW -->
   <main class="panel active" id="panel-overview">
+    <div class="home">
+      <section id="ov-verdict" class="hero" aria-live="polite"></section>
+      <div id="ov-worst" class="roster"></div>
+      <nav id="ov-cards" class="doors" aria-label="More"></nav>
+    </div>
+  </main>
+
+  <!-- EXPLORE -->
+  <main class="panel" id="panel-explore" hidden>
+    <div class="controls">
+      <input type="search" id="ex-q" placeholder="search domains or companies…" aria-label="Search domains" />
+      <div class="segs" id="ex-tier">
+        <button class="seg on" data-f="all">all</button>
+        <button class="seg" data-f="tracker">trackers</button>
+        <button class="seg" data-f="ad">ad-serving</button>
+        <button class="seg" data-f="shared">shared</button>
+        <button class="seg" data-f="first-party">first-party</button>
+        <button class="seg" data-f="whitelisted">whitelisted</button>
+        <button class="seg" data-f="blocked">blocked</button>
+      </div>
+      <span class="mono dim" id="ex-count"></span>
+      <button class="btn danger" id="ex-nuke">delete all shown</button>
+    </div>
+    <div class="table-scroll card">
+      <table id="ex-table">
+        <thead><tr>
+          <th data-k="domain">domain</th>
+          <th data-k="tier">type</th>
+          <th data-k="cookies" class="num" data-dir="desc">cookies</th>
+          <th data-k="reach" class="num" title="how many sites its cookies were seen inside">sites</th>
+          <th data-k="visits" class="num">visits</th>
+          <th data-k="lastVisit" class="num">last visit</th>
+          <th data-k="expired" class="num">expired</th>
+          <th class="acts-h">what to do with it</th>
+        </tr></thead>
+        <tbody id="ex-rows"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <!-- VISUALIZE -->
+  <main class="panel" id="panel-visualize" hidden>
+    <div class="controls">
+      <div class="segs" id="vz-pick">
+        <button class="seg on" data-v="activity">activity</button>
+        <button class="seg" data-v="graph">reach graph</button>
+        <button class="seg" data-v="treemap">treemap</button>
+        <button class="seg" data-v="timeline">expiry timeline</button>
+        <button class="seg" data-v="heatmap">activity heatmap</button>
+      </div>
+      <span class="dim" id="vz-note"></span>
+    </div>
+    <div id="vz-activity" class="vz-activity">
     <div class="tiles" id="ov-tiles"></div>
     <div class="cols3">
       <section class="card">
@@ -45,54 +98,8 @@
       <h2>Widest-reach trackers <span class="h-sub">followed you across the most sites</span></h2>
       <ol class="ranked wide" id="ov-trackers"></ol>
     </section>
-  </main>
-
-  <!-- EXPLORE -->
-  <main class="panel" id="panel-explore" hidden>
-    <div class="controls">
-      <input type="search" id="ex-q" placeholder="search domains…" aria-label="Search domains" />
-      <div class="segs" id="ex-tier">
-        <button class="seg on" data-f="all">all</button>
-        <button class="seg" data-f="tracker">trackers</button>
-        <button class="seg" data-f="ad">ad-serving</button>
-        <button class="seg" data-f="shared">shared</button>
-        <button class="seg" data-f="first-party">first-party</button>
-      </div>
-      <span class="mono dim" id="ex-count"></span>
-      <button class="btn danger" id="ex-nuke">delete all shown</button>
     </div>
-    <div class="table-scroll card">
-      <table id="ex-table">
-        <thead><tr>
-          <th data-k="domain">domain</th>
-          <th data-k="tier">type</th>
-          <th data-k="cookies" class="num" data-dir="desc">cookies</th>
-          <th data-k="reach" class="num">reach</th>
-          <th data-k="visits" class="num">visits</th>
-          <th data-k="lastVisit" class="num">last visit</th>
-          <th data-k="writes24h" class="num">writes 24h</th>
-          <th data-k="lastWrite" class="num">last write</th>
-          <th data-k="expired" class="num">expired</th>
-          <th data-k="maxExpiry" class="num">lives until</th>
-          <th class="num" aria-label="actions"></th>
-        </tr></thead>
-        <tbody id="ex-rows"></tbody>
-      </table>
-    </div>
-  </main>
-
-  <!-- VISUALIZE -->
-  <main class="panel" id="panel-visualize" hidden>
-    <div class="controls">
-      <div class="segs" id="vz-pick">
-        <button class="seg on" data-v="graph">reach graph</button>
-        <button class="seg" data-v="treemap">treemap</button>
-        <button class="seg" data-v="timeline">expiry timeline</button>
-        <button class="seg" data-v="heatmap">activity heatmap</button>
-      </div>
-      <span class="dim" id="vz-note"></span>
-    </div>
-    <div class="card viz-stage">
+    <div class="card viz-stage" id="vz-stage" hidden>
       <canvas id="vz-canvas"></canvas>
       <div id="vz-timeline" class="timeline" hidden></div>
     </div>
@@ -109,77 +116,104 @@
 
   <!-- RULES -->
   <main class="panel" id="panel-rules" hidden>
-    <section class="card">
-      <h2>Alarm mode <span class="h-sub">desktop notifications with block / delete buttons</span></h2>
-      <div class="alert-opts">
-        <label class="opt master"><input type="checkbox" id="al-enabled" /> alerts enabled</label>
-        <label class="opt"><input type="checkbox" id="al-newTracker" /> new tracker — a domain's cookies now reach 5+ sites</label>
-        <label class="opt"><input type="checkbox" id="al-crossSite" /> cross-site cookie planted by a domain you never visited</label>
-        <label class="opt"><input type="checkbox" id="al-burst" /> write burst — 60+ cookie writes from one domain in an hour</label>
+    <div class="controls">
+      <div class="segs" id="rl-nav" role="tablist" aria-label="Rules sections">
+        <button class="seg on" data-sec="whitelist">Whitelist</button>
+        <button class="seg" data-sec="blocking">Blocking</button>
+        <button class="seg" data-sec="alerts">Alerts</button>
+        <button class="seg" data-sec="history">History</button>
+        <button class="seg" data-sec="repair">Repair</button>
       </div>
-      <h3 class="log-head">Recent alerts</h3>
-      <ul class="alert-log" id="alert-log"></ul>
-    </section>
-    <section class="card fw">
-      <div class="fw-head">
-        <h2>Firewall <span class="h-sub">every cookie killed on arrival, and when</span></h2>
-        <span class="fw-live" id="fw-live-chip"></span>
-      </div>
-      <div class="fw-stats" id="fw-stats"></div>
-      <div id="fw-warn"></div>
-      <div class="fw-chart"><canvas id="fw-chart"></canvas></div>
-    </section>
-    <div class="cols3">
-      <section class="card rule-card" data-rule="block">
-        <h2>Block list <span class="h-sub" id="block-total"></span></h2>
-        <p class="dim">Blocking a domain wipes the cookies it already stored, then kills every new
-          one the instant a site sets it. Sign-in cookies are never touched.
-          <span class="mono fw-key"><i class="st live"></i>live <i class="st warm"></i>today <i class="st idle"></i>idle</span></p>
-        <ul class="rule-list"></ul>
-        <form class="rule-add"><input placeholder="doubleclick.net" /><button class="btn accent sm">add</button></form>
-      </section>
-      <section class="card rule-card" data-rule="autoPurge">
-        <h2>Auto-purge</h2>
-        <p class="dim">Wiped on every browser startup. Good for trackers you can't block outright.</p>
-        <ul class="rule-list"></ul>
-        <form class="rule-add"><input placeholder="criteo.com" /><button class="btn accent sm">add</button></form>
-      </section>
-      <section class="card rule-card" data-rule="protected">
-        <h2>Protected</h2>
-        <p class="dim">Bulk operations skip these. Your banks and brokers live here — deleting their cookies logs you out mid-session.</p>
-        <ul class="rule-list"></ul>
-        <form class="rule-add"><input placeholder="chase.com" /><button class="btn accent sm">add</button></form>
+      <span class="dim" id="rl-note"></span>
+    </div>
+
+    <!-- WHITELIST: what is never touched -->
+    <div class="rl-sec" data-sec="whitelist">
+      <section class="card rule-card wl-card" data-rule="protected">
+        <h2>Whitelist <span class="h-sub">sites that are never blocked or deleted, so you never get locked out</span></h2>
+        <form class="rule-add wl-add"><input placeholder="add a site you use, like chase.com" aria-label="Site to whitelist" /><button class="btn accent sm">add to whitelist</button></form>
+        <div class="wl-suggest" id="wl-suggest"></div>
+        <h3 class="log-head">Whole companies</h3>
+        <div id="trusted-list" class="tr-list"></div>
+        <h3 class="log-head">Your sites <span class="h-sub" id="wl-count"></span></h3>
+        <ul class="rule-list wl-list"></ul>
       </section>
     </div>
-    <section class="card">
-      <div class="dl-head">
-        <h2>Deletion log <span class="h-sub">bulk wipes you ran, grouped by day</span></h2>
-        <button class="btn ghost sm" id="dl-clear">clear log</button>
-      </div>
-      <p class="dim">Separate from the firewall above: these are one-off deletions —
-        presets, notification actions, and manual purges. The firewall's kills are continuous
-        and are not listed here.</p>
-      <ul class="alert-log dl-list" id="delete-log"></ul>
-    </section>
-    <section class="card">
-      <h2>One-click presets</h2>
-      <div class="preset-row">
-        <button class="btn accent" id="rule-preset-trackers">Block all current trackers (reach ≥ 5)</button>
-        <button class="btn accent" id="rule-preset-adserving">Block all ad-serving domains</button>
-        <button class="btn danger" id="rule-preset-purgeblocked">Delete all cookies from blocked domains</button>
-        <button class="btn ghost" id="rule-preset-expired">Delete every already-expired cookie</button>
-      </div>
-    </section>
-    <section class="card">
-      <h2>Repair a broken sign-in</h2>
-      <p class="dim">Stuck on “Something went wrong / Restart”, or an account chooser that
-        won’t load? Clear just that provider’s session cookies and log in fresh.
-        Preferences and ad cookies stay put; other sites are untouched.</p>
-      <div class="preset-row">
-        <select id="rule-repair-provider" class="btn ghost"></select>
-        <button class="btn danger" id="rule-repair-go">Clear sign-in cookies</button>
-      </div>
-    </section>
+
+    <!-- BLOCKING: what is killed -->
+    <div class="rl-sec" data-sec="blocking" hidden>
+      <section class="card">
+        <h2>Block in one click <span class="h-sub">whitelisted sites are always skipped</span></h2>
+        <div class="preset-row">
+          <button class="btn accent" id="rule-preset-trackers">Block all current trackers</button>
+          <button class="btn accent" id="rule-preset-adserving">Block all ad-serving domains</button>
+          <button class="btn danger" id="rule-preset-purgeblocked">Delete all cookies from blocked domains</button>
+          <button class="btn ghost" id="rule-preset-expired">Delete every expired cookie</button>
+        </div>
+      </section>
+      <section class="card rule-card" data-rule="block">
+        <h2>Block list <span class="h-sub" id="block-total"></span></h2>
+        <p class="dim">A blocked domain loses the cookies it has and every new one the instant it is set.
+          <span class="mono fw-key"><i class="st live"></i>live <i class="st warm"></i>today <i class="st idle"></i>idle</span></p>
+        <form class="rule-add"><input placeholder="doubleclick.net" aria-label="Domain to block" /><button class="btn accent sm">block</button></form>
+        <ul class="rule-list"></ul>
+      </section>
+      <section class="card fw">
+        <div class="fw-head">
+          <h2>Firewall <span class="h-sub">cookies killed on arrival, and when</span></h2>
+          <span class="fw-live" id="fw-live-chip"></span>
+        </div>
+        <div class="fw-stats" id="fw-stats"></div>
+        <div id="fw-warn"></div>
+        <div class="fw-chart"><canvas id="fw-chart"></canvas></div>
+      </section>
+      <section class="card rule-card" data-rule="autoPurge">
+        <h2>Auto-purge <span class="h-sub">wiped every time the browser starts</span></h2>
+        <p class="dim">For trackers you can't block outright.</p>
+        <form class="rule-add"><input placeholder="criteo.com" aria-label="Domain to auto-purge" /><button class="btn accent sm">add</button></form>
+        <ul class="rule-list"></ul>
+      </section>
+    </div>
+
+    <!-- ALERTS -->
+    <div class="rl-sec" data-sec="alerts" hidden>
+      <section class="card">
+        <h2>Alerts <span class="h-sub">desktop notifications with block and delete buttons</span></h2>
+        <div class="alert-opts">
+          <label class="opt master"><input type="checkbox" id="al-enabled" /> alerts on</label>
+          <label class="opt"><input type="checkbox" id="al-newTracker" /> a new tracker: one domain's cookies now reach 5 or more sites</label>
+          <label class="opt"><input type="checkbox" id="al-crossSite" /> a cookie planted by a domain you never visited</label>
+          <label class="opt"><input type="checkbox" id="al-burst" /> a burst: 60 or more cookie writes from one domain in an hour</label>
+        </div>
+        <h3 class="log-head">Recent alerts</h3>
+        <ul class="alert-log" id="alert-log"></ul>
+      </section>
+    </div>
+
+    <!-- HISTORY -->
+    <div class="rl-sec" data-sec="history" hidden>
+      <section class="card">
+        <div class="dl-head">
+          <h2>Deletion log <span class="h-sub">wipes you ran, grouped by day</span></h2>
+          <button class="btn ghost sm" id="dl-clear">clear log</button>
+        </div>
+        <p class="dim">One-off deletions: presets, notification buttons and manual purges. The firewall's continuous kills are under Blocking.</p>
+        <ul class="alert-log dl-list" id="delete-log"></ul>
+      </section>
+    </div>
+
+    <!-- REPAIR -->
+    <div class="rl-sec" data-sec="repair" hidden>
+      <section class="card">
+        <h2>Repair a broken sign-in</h2>
+        <p class="dim">Stuck on “Something went wrong / Restart”, or an account chooser that won’t load?
+          Clear only that provider’s sign-in cookies and log in fresh. Nothing else is touched.</p>
+        <div class="preset-row">
+          <select id="rule-repair-provider" class="btn ghost"></select>
+          <button class="btn danger" id="rule-repair-go">Clear sign-in cookies</button>
+        </div>
+      </section>
+    </div>
   </main>
 </div>
 
@@ -208,9 +242,26 @@
   <div class="info-actions">
     <a class="btn ghost sm" id="info-search" target="_blank" rel="noopener noreferrer">search the web ↗</a>
     <span class="spacer"></span>
+    <button class="btn sm" id="info-whitelist">whitelist</button>
     <button class="btn sm" id="info-block">block domain</button>
     <button class="btn danger sm" id="info-delete">delete all cookies</button>
   </div>
+</dialog>
+
+<dialog id="block-dialog" class="ask" aria-labelledby="bk-title">
+  <h2 id="bk-title"></h2>
+  <p id="bk-sub"></p>
+  <div class="ask-opts">
+    <button class="ask-opt" data-choice="delete" autofocus>
+      <b>Block and delete</b>
+      <span id="bk-delete"></span>
+    </button>
+    <button class="ask-opt" data-choice="keep">
+      <b>Just block</b>
+      <span id="bk-keep"></span>
+    </button>
+  </div>
+  <div class="ask-foot"><button class="btn ghost" data-choice="cancel">Cancel</button></div>
 </dialog>
 
 <dialog id="ed-dialog">

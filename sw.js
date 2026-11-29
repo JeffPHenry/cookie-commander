@@ -2,6 +2,7 @@
 // All data stays in chrome.storage.local; the only thing that ever leaves the machine is nothing.
 
 import { canDelete } from "./js/authguard.js";
+import { trustedName } from "./js/trusted.js";
 import { notify, clearNotification, onNotification, HAS } from "./js/platform.js";
 
 const DAY = 86400000;
@@ -234,6 +235,16 @@ onNotification({
     const [tag, , dom] = id.split("|");
     if (tag !== "cc" || !dom) return;
     const rules = await cfg("rules", DEFAULT_RULES);
+    const company = trustedName(dom, rules);
+    if (company) {
+      notify("cc-prot", {
+        type: "basic", iconUrl: "icon128.png", title: `${company} is trusted`,
+        message: `${dom} belongs to ${company}, which you trust. Nothing was blocked or deleted. Manage this in Rules.`,
+        contextMessage: "Cookie Commander",
+      });
+      clearNotification(id);
+      return;
+    }
     if (matches(dom, rules.protected)) {
       notify("cc-prot", {
         type: "basic", iconUrl: "icon128.png", title: "Domain is protected",

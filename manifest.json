@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Cookie Commander",
-  "version": "1.7.2",
-  "description": "Antivirus for your browser's cookies. See every tracker auctioning your attention in real time \u2014 and shut them all down. 100% local.",
+  "version": "1.8.0",
+  "description": "See who's following you around the web, and stop them, without breaking the sites you use. 100% local.",
   "permissions": [
     "cookies",
     "history",

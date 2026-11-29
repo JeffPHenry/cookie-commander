@@ -800,7 +800,9 @@ function renderExplore() {
       <td class="num">${r.expired || "—"}</td>
       <td class="acts-cell">${rowActions(r)}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="9" class="empty">Nothing matches. Try another filter or clear the search.</td></tr>`;
+  }).join("") || `<tr><td colspan="9" class="empty">${exTier === "unknown" && !$("ex-q").value.trim()
+    ? "Nothing unknown. Every company following you is in the built-in database."
+    : "Nothing matches. Try another filter or clear the search."}</td></tr>`;
 }
 
 document.querySelectorAll("#ex-table thead th").forEach((th) => {

@@ -876,3 +876,10 @@ tr.picked > td { background: rgba(219,165,97,.07); }
 .bulk b { font: 600 14px var(--sans); margin-right: 6px; }
 .ex-bulk:empty { display: none; }
 .ex-bulk { padding: 10px 14px; margin-bottom: 10px; border: 1px solid var(--line-bright); border-radius: 8px; background: var(--panel); }
+
+/* the selection bar keeps its place whether or not anything is ticked */
+.bulk.idle b { color: var(--dim); font-weight: 500; }
+.bulk .btn:disabled { opacity: .35; cursor: default; }
+.bulk .btn:disabled:hover { background: var(--raised); }
+.bulk .btn.ghost:disabled:hover { background: transparent; }
+table.grid thead .rs-bulk th { padding-top: 8px; padding-bottom: 8px; }

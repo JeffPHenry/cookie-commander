@@ -212,7 +212,8 @@ function renderHome(trackers) {
   $("ov-worst").innerHTML = list.length
     ? `<table class="grid">
         <thead>
-          <tr class="rs-head"><th colspan="6">${picked.home.size ? bulkBar("home") : `<span class="tally following">${nFollowing} following you</span><span class="tally blocked">${nBlocked} blocked</span><span class="tally-acts">${state.homeOpen ? `<button class="btn accent sm" id="vd-block">Block ${state.homeOpen === 1 ? "it" : "all " + state.homeOpen}</button>` : ""}<button class="btn sm" id="vd-whitelist">${state.homeListed ? "Edit whitelist" : "Add sites to the whitelist"}</button></span>`}</th></tr>
+          <tr class="rs-head"><th colspan="6"><span class="tally following">${nFollowing} following you</span><span class="tally blocked">${nBlocked} blocked</span><span class="tally-acts">${state.homeOpen ? `<button class="btn accent sm" id="vd-block">Block ${state.homeOpen === 1 ? "it" : "all " + state.homeOpen}</button>` : ""}<button class="btn sm" id="vd-whitelist">${state.homeListed ? "Edit whitelist" : "Add sites to the whitelist"}</button></span></th></tr>
+          <tr class="rs-head rs-bulk"><th colspan="6">${bulkBar("home")}</th></tr>
           <tr class="sortable"><th class="pick-cell">${pickAllBox("home")}</th>${[["name", "Company", ""], ["what", "What it is", ""], ["reach", "Sees you on", "num"], ["status", "Status", ""], ["status", "Block", ""]]
             .map(([k, label, cls], i) => `<th scope="col" class="${cls}" data-k="${k}" ${homeSort.k === k && (k !== "status" || i === homeSort.col) ? `data-dir="${homeSort.dir}" aria-sort="${homeSort.dir === "asc" ? "ascending" : "descending"}"` : ""} data-col="${i}" tabindex="0" aria-label="${label}, sortable">${label}</th>`).join("")}</tr>
         </thead>
@@ -234,14 +235,17 @@ $("ov-cards").addEventListener("click", (e) => {
 const picked = { home: new Set(), domains: new Set() }; // ticked domains, per table
 let shown = { home: [], domains: [] };                  // the domains each table is showing, for "select all"
 
+// The bar is always there, so ticking a box never shifts the table. With nothing
+// ticked it reads "0 selected" and its buttons are switched off.
 function bulkBar(scope) {
   const n = picked[scope].size;
-  return `<span class="bulk" data-scope="${scope}">
+  const off = n ? "" : "disabled";
+  return `<span class="bulk${n ? "" : " idle"}" data-scope="${scope}">
     <b>${n} selected</b>
-    <button class="btn sm" data-bulk="block">Block</button>
-    <button class="btn sm" data-bulk="delete">Block and delete</button>
-    <button class="btn sm" data-bulk="unblock">Unblock</button>
-    <button class="btn ghost sm" data-bulk="clear">Clear</button>
+    <button class="btn sm" data-bulk="block" ${off}>Block</button>
+    <button class="btn sm" data-bulk="delete" ${off}>Block and delete</button>
+    <button class="btn sm" data-bulk="unblock" ${off}>Unblock</button>
+    <button class="btn ghost sm" data-bulk="clear" ${off}>Clear</button>
   </span>`;
 }
 const pickBox = (scope, d, label) =>
@@ -753,7 +757,7 @@ function renderExplore() {
   shown.domains = rows.slice(0, 800).map((r) => r.domain);
   for (const d of [...picked.domains]) if (!shown.domains.includes(d)) picked.domains.delete(d);
   $("ex-pick-all").innerHTML = pickAllBox("domains");
-  $("ex-bulk").innerHTML = picked.domains.size ? bulkBar("domains") : "";
+  $("ex-bulk").innerHTML = bulkBar("domains");
   $("ex-rows").innerHTML = rows.slice(0, 800).map((r) => {
     const who = lookup(r);
     return `

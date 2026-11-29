@@ -1,7 +1,7 @@
 // App shell: tabs, overview, explore table, visualizations, rules. Editor lives in editor.js.
 
 import { loadEverything, saveRules, fmtAgo, fmtExpiry, isProtected, isBlocked, blockedChip, removeCookie, logDeletions } from "./data.js";
-import { lookup, carriedBy, isKnownCookie, cookieSignature, dbSize } from "./trackerdb.js";
+import { lookup, kindOf, carriedBy, isKnownCookie, cookieSignature, dbSize } from "./trackerdb.js";
 import { canDelete, authCookiesFor, authProviders } from "./authguard.js";
 import { COMPANIES, ownerOf, blockMany, unblockMany, isTrusted, trustedName, setTrust, isWhitelisted, whitelistSite, whitelistSuggestions, cleanDomain, unwhitelistSite, unblockSite } from "./trusted.js";
 import { HAS, platform } from "./platform.js";
@@ -141,7 +141,6 @@ function renderVerdict(trackers, top) {
   // buttons live in the table's top row instead (see renderHome).
   box.hidden = true;
   box.innerHTML = "";
-  state.homeOpen = open.length;
   state.homeListed = listed;
 }
 
@@ -180,7 +179,12 @@ function renderHome(trackers) {
     return v * dir || b.reach - a.reach || a.domain.localeCompare(b.domain);
   };
   // Rows hold their place when a switch is flipped; only clicking a column re-sorts them.
-  const list = stableOrder(rosterList(state.rows, trackers, state.rules, state.roster), homeOrder, cmp).slice(0, 80);
+  // No cap on length: cutting the list at 80 hid the unblocked rows at the bottom, so the
+  // count said "0 following you" while "Block all 2" still had two to block.
+  // A remembered company the database now knows to be harmless (a bot check, a consent
+  // banner) drops off unless it is blocked, when it stays so it can be unblocked.
+  const list = stableOrder(rosterList(state.rows, trackers, state.rules, state.roster), homeOrder, cmp)
+    .filter((x) => kindOf(x.domain) !== "benign" || isBlocked(x.domain, state.rules));
   homeOrder = list.map((x) => x.domain);
   // Blocked or not has to be unmistakable, so every row says it five ways: the group it
   // sits in, the dot on its left, the word beside the switch, the switch itself, and
@@ -198,7 +202,7 @@ function renderHome(trackers) {
     return `<tr class="rw ${blocked ? "blocked" : allowed ? "allowed" : "following"}${isOpen ? " open" : ""}${picked.home.has(x.domain) ? " picked" : ""}" data-d="${esc(x.domain)}">
       <td class="pick-cell">${pickBox("home", x.domain, name)}</td>
       <td class="rw-co"><button class="rw-exp" aria-expanded="${isOpen}" aria-label="${isOpen ? "Hide" : "Show"} details for ${esc(name)}"><span class="rw-chev" aria-hidden="true"></span><span class="rw-dot" aria-hidden="true"></span><span class="rw-name">${esc(name)}</span></button></td>
-      <td class="rw-what">${esc(what)}</td>
+      <td class="rw-what">${esc(what)}${blocked && kindOf(x.domain) === "benign" ? `<span class="rw-warn">Not a tracker. Blocking it can break the sites that use it.</span>` : ""}</td>
       <td class="rw-reach num">${reach}</td>
       <td class="rw-state"><span class="state-tag">${blocked ? "Blocked" : allowed ? "Whitelisted" : idle ? "Not blocked" : "Following you"}</span></td>
       <td class="rw-sw"><input type="checkbox" class="sw stop" data-d="${esc(x.domain)}" ${blocked ? "checked" : ""} ${allowed ? "disabled" : ""}
@@ -208,7 +212,9 @@ function renderHome(trackers) {
   shown.home = list.map((x) => x.domain);
   for (const d of [...picked.home]) if (!shown.home.includes(d)) picked.home.delete(d);
   const nBlocked = list.filter((x) => isBlocked(x.domain, state.rules)).length;
-  const nFollowing = list.filter((x) => !x.cleared && !isBlocked(x.domain, state.rules) && !isWhitelisted(x.domain, state.rules)).length;
+  const followingNow = list.filter((x) => !x.cleared && !isBlocked(x.domain, state.rules) && !isWhitelisted(x.domain, state.rules));
+  const nFollowing = followingNow.length;
+  state.homeOpen = nFollowing;
   $("ov-worst").innerHTML = list.length
     ? `<table class="grid">
         <thead>
@@ -220,7 +226,12 @@ function renderHome(trackers) {
         <tbody>${list.map(row).join("")}</tbody>
       </table>`
     : `<p class="empty">Nobody is following you that we can see. Browse for a while and check back.</p>`;
-  $("vd-block")?.addEventListener("click", blockAllTrackers);
+  // "Block all N" blocks the N rows counted above, through the same path as ticking them.
+  $("vd-block")?.addEventListener("click", () => {
+    picked.home.clear();
+    followingNow.forEach((x) => picked.home.add(x.domain));
+    bulk("home", "delete");
+  });
   $("vd-whitelist")?.addEventListener("click", () => { switchTab("rules"); showRulesSec("whitelist"); });
 }
 

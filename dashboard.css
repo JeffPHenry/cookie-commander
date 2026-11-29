@@ -892,3 +892,9 @@ table.grid thead .rs-bulk th { padding-top: 8px; padding-bottom: 8px; }
 .carried table.grid td { padding: 7px 10px; font-size: 13px; }
 .carried .site-chip { font: 12px var(--host); background: var(--ground); border: 1px solid var(--line); border-radius: 4px; padding: 2px 7px; }
 .foot { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12.5px; }
+
+/* the type column moved one to the right when the checkbox column was added */
+#ex-table td:nth-child(3) { white-space: nowrap; }
+#ex-table td:nth-child(2) { white-space: normal; }
+/* a blocked company that is known to be harmless: say so, since blocking it can break sites */
+.rw-warn { display: block; font-size: 12px; color: var(--caramel); margin-top: 2px; }

@@ -898,3 +898,18 @@ table.grid thead .rs-bulk th { padding-top: 8px; padding-bottom: 8px; }
 #ex-table td:nth-child(2) { white-space: normal; }
 /* a blocked company that is known to be harmless: say so, since blocking it can break sites */
 .rw-warn { display: block; font-size: 12px; color: var(--caramel); margin-top: 2px; }
+
+/* info page: numbers you can open */
+button.ig-cell { text-align: left; font: inherit; color: inherit; cursor: pointer; display: block; width: 100%; }
+.ig-cell { background: var(--ground); border: 1px solid var(--line); border-radius: 8px; }
+.ig-open .ig-n, .ig-open .ig-k { display: block; }
+.ig-open .ig-k::after { content: " ›"; color: var(--dim); }
+.ig-open:hover { border-color: var(--caramel); }
+.ig-open.on { border-color: var(--caramel); background: rgba(219,165,97,.1); }
+.ig-open:focus-visible { outline: 2px solid var(--caramel); outline-offset: 2px; }
+.ck-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ck-head .act { margin-left: auto; }
+#info-ckwhy { margin: 4px 0 8px; max-width: 62ch; }
+@keyframes flash { from { background: rgba(219,165,97,.18); } to { background: transparent; } }
+#info-sites-wrap.flash { animation: flash 1.2s ease-out; border-radius: 8px; }
+@media (prefers-reduced-motion: reduce) { #info-sites-wrap.flash { animation: none; } }

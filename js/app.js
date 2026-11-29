@@ -789,7 +789,7 @@ function renderExplore() {
     <tr class="${picked.domains.has(r.domain) ? "picked" : ""}">
       <td class="pick-cell">${pickBox("domains", r.domain, r.domain)}</td>
       <td class="dom-cell"><span class="dom lnk" data-d="${esc(r.domain)}" title="open info page for ${esc(r.domain)}">${esc(r.domain)}</span>
-        ${who.known ? `<span class="dom-who">${esc(who.name)}, ${esc(who.cat.charAt(0).toLowerCase() + who.cat.slice(1))}</span>`
+        ${who.known ? `<span class="dom-who">${esc(who.name)}, ${esc(/^[A-Z][a-z]/.test(who.cat) ? who.cat.charAt(0).toLowerCase() + who.cat.slice(1) : who.cat)}</span>`
           : carriedLine(r) ? `<span class="dom-who carries">${esc(carriedLine(r))}</span>` : ""}</td>
       <td><span class="chip ${r.tier === "tracker" ? "t3" : r.tier === "shared" ? "t2" : "t1"}">${r.tier}</span>
           ${r.adServing ? '<span class="chip ad">ad</span>' : ""}</td>
@@ -871,18 +871,23 @@ function openInfo(domain) {
        <table class="grid"><tbody>${cs.map((c) => `<tr><td>${esc(c.org)}</td><td class="dim">${c.names.map((n) => `<span class="site-chip sig" title="${esc(cookieSignature(n)?.what ?? "")}">${esc(n)}</span>`).join(" ")}</td></tr>`).join("")}</tbody></table>`
     : "";
 
+  // A number you can open: click it to see the cookies (or sites) it is counting.
   const cells = [
-    [r.cookies.toLocaleString(), "cookies"],
-    [r.reach, "sites reached"],
-    [r.sameSiteNone, "cross-site capable"],
-    [r.expired, "expired"],
+    [r.cookies.toLocaleString(), "cookies", "all"],
+    [r.reach, "sites reached", "sites"],
+    [r.sameSiteNone, "cross-site capable", "xsite"],
+    [r.expired, "expired", "expired"],
+    [r.session, "end when you quit", "session"],
+    [r.httpOnly, "hidden from page scripts", "httpOnly"],
     [r.visits ? r.visits.toLocaleString() : "0", "visits by you"],
     [fmtAgo(r.lastVisit), "last visit"],
     [r.writes24h || 0, "writes 24h"],
     [fmtAgo(r.lastWrite), "last write"],
   ];
-  $("info-grid").innerHTML = cells.map(([n, k]) => `
-    <div class="ig-cell"><div class="ig-n mono">${esc(String(n))}</div><div class="ig-k">${esc(k)}</div></div>`).join("");
+  infoFilter = "all";
+  $("info-grid").innerHTML = cells.map(([n, k, f]) => f
+    ? `<button class="ig-cell ig-open" data-f="${f}" title="Show these"><span class="ig-n mono">${esc(String(n))}</span><span class="ig-k">${esc(k)}</span></button>`
+    : `<div class="ig-cell"><div class="ig-n mono">${esc(String(n))}</div><div class="ig-k">${esc(k)}</div></div>`).join("");
 
   const sites = r.reachSites.map((s) => s.replace(/^https?:\/\//, ""));
   $("info-sites-wrap").hidden = !sites.length;
@@ -901,11 +906,30 @@ function openInfo(domain) {
   $("info-dialog").showModal();
 }
 
+// Which cookies the info page is showing: all of them, or the ones a clicked number counts.
+let infoFilter = "all";
+const INFO_FILTERS = {
+  all:      { title: "Cookies stored", test: () => true, why: "" },
+  xsite:    { title: "Cross-site capable cookies", test: (c) => c.sameSite === "no_restriction",
+              why: "These are sent along when another site loads something from this domain, which is what lets a cookie follow you between sites. The rest stay home." },
+  expired:  { title: "Expired cookies", test: (c) => !c.session && c.expirationDate < Date.now() / 1000,
+              why: "Past their end date but still stored. Safe to delete." },
+  session:  { title: "Cookies that end when you quit the browser", test: (c) => !!c.session, why: "They have no end date; closing the browser clears them." },
+  httpOnly: { title: "Cookies hidden from page scripts", test: (c) => !!c.httpOnly, why: "Only the server can read these, which is how sign-in cookies are usually protected." },
+};
+
 function renderInfoCookies(r) {
-  $("info-ckcount").textContent = r.cookies;
+  const f = INFO_FILTERS[infoFilter] ?? INFO_FILTERS.all;
+  const list = r.list.filter(f.test);
+  $("info-cktitle").textContent = f.title;
+  $("info-ckcount").textContent = infoFilter === "all" ? r.cookies : `${list.length} of ${r.cookies}`;
+  $("info-ckall").hidden = infoFilter === "all";
+  $("info-ckwhy").textContent = f.why;
+  $("info-ckwhy").hidden = !f.why;
+  document.querySelectorAll("#info-grid .ig-open").forEach((b) => b.classList.toggle("on", b.dataset.f === infoFilter && infoFilter !== "all"));
   const box = $("info-cookies");
-  box.innerHTML = "";
-  for (const c of r.list.slice(0, 200)) {
+  box.innerHTML = list.length ? "" : `<p class="empty">None.</p>`;
+  for (const c of list.slice(0, 200)) {
     const row = document.createElement("div");
     row.className = "ir-row";
     row.innerHTML = `
@@ -925,7 +949,8 @@ function renderInfoCookies(r) {
       await removeCookie(c);
       await logDeletions([{ domain: r.domain, name: c.name, count: 1, source: "info page" }]);
       row.remove();
-      $("info-ckcount").textContent = String(Math.max(0, Number($("info-ckcount").textContent) - 1));
+      r.list.splice(r.list.indexOf(c), 1); r.cookies = Math.max(0, r.cookies - 1);
+      renderInfoCookies(r);
       toast(`Deleted ${c.name}`);
       refresh();
     });
@@ -940,6 +965,22 @@ function renderInfoCookies(r) {
 }
 
 $("info-close").addEventListener("click", () => $("info-dialog").close());
+// Click a number on the info page to see what it is counting.
+$("info-grid").addEventListener("click", (e) => {
+  const b = e.target.closest(".ig-open");
+  if (!b || !infoRow) return;
+  if (b.dataset.f === "sites") {
+    const wrap = $("info-sites-wrap");
+    if (wrap.hidden) { toast("Only seen on its own site."); return; }
+    wrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    wrap.classList.remove("flash"); void wrap.offsetWidth; wrap.classList.add("flash");
+    return;
+  }
+  infoFilter = infoFilter === b.dataset.f ? "all" : b.dataset.f; // click again to go back to all
+  renderInfoCookies(infoRow);
+  $("info-cktitle").scrollIntoView({ behavior: "smooth", block: "nearest" });
+});
+$("info-ckall").addEventListener("click", () => { infoFilter = "all"; if (infoRow) renderInfoCookies(infoRow); });
 $("info-whitelist").addEventListener("click", async () => {
   if (!infoRow) return;
   if (await addToWhitelist(infoRow.domain)) {
